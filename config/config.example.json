@@ -60,16 +60,16 @@
     "masterRoast": false
   },
   "chat": {
-    "_说明": "回复长度与上下文：privateMaxChars 私聊每条最多几个字，groupMaxChars 群聊每条，maxBubbles 一次最多连发几条，historyTurns 带多少轮历史；messageSettleMs 是最后一条消息后的安静等待，groupMaxBatchWaitMs 是群聊从首条开始的最大等待",
+    "_说明": "回复长度与上下文：privateMaxChars 私聊每条最多几个字，groupMaxChars 群聊每条，maxBubbles 一次最多连发几条，historyTurns 带多少轮历史；messageSettleMs 是最后一条消息后的安静等待，groupMaxBatchWaitMs 是群聊从首条开始的最大等待；turnTimeoutMs 是单轮对话预算（毫秒，0=不限，上限 600000）",
     "privateMaxChars": 140,
     "groupMaxChars": 70,
     "maxBubbles": 2,
     "historyTurns": 200,
     "groupHistoryTurns": 150,
-    "discussionMaxChars": 600,
     "emojiChance": 0,
     "messageSettleMs": 1500,
-    "groupMaxBatchWaitMs": 5000
+    "groupMaxBatchWaitMs": 5000,
+    "turnTimeoutMs": 120000
   },
   "group": {
     "_说明": "群聊行为：requireAt=只有 @ 她/叫她名字才回；freeChat=允许她偶尔主动接话（概率 freeChatChance）；cooldownSec 两次回复最少隔几秒；silentMinutes 冷场多久算这个话题结束；engagedMinutes 接话后保持参与多少分钟；muteDefaultMinutes 免打扰默认时长",
@@ -111,7 +111,7 @@
     "allowOthers": false
   },
   "wechat": {
-    "_说明": "微信桥接（examples/wechatauto_bridge.py）的参数。桥接是独立进程，backgroundSend=不抢前台直接发送（默认 true，实测微信最小化/被遮挡也能发，电脑可照常用；设 false 则每次先把微信拉到前台）。改完这里要在启动器「微信桥接」页点「重启桥接」才生效。account=固定用哪个微信号（微信双开/多账号时一定要选，填账号目录名 / wxid / 昵称都行；留空=自动选「最近活跃」，可能选到另一个号）——一般不用手填，在启动器「微信桥接」页点一下账号卡就行；accountGuard=认不出哪个窗口是所选账号时宁可不发（默认 true）；windowHwnd=手动钉微信主窗句柄（调试用，0=自动）；staleAfterSec=多久没新消息就当她去忙了（3.9 起没有游戏休息/离开回来/排队补发的开关了）；ignoreSenders=这些会话永不回复；dbDir=微信文件保存位置（留空会自动找：先看正在运行的微信打开了哪些文件，再扫各个盘根目录；找不到时把微信「设置→文件管理」里的路径填这里）；bgSend=零焦点发送通道（默认开：用窗口消息打字+点按钮，全程不抢前台；失败才退回前面的通道）；pipelineWorkers=同时处理几个会话（默认 4；同一会话永远串行，改 1 = 全部串行）；pipelineQueueLimit=单个会话最多积压几条（超出丢最早的）",
+    "_说明": "微信桥接（bridge/__main__.py）的参数。桥接是独立进程，backgroundSend=不抢前台直接发送（默认 true，实测微信最小化/被遮挡也能发，电脑可照常用；设 false 则每次先把微信拉到前台）。改完这里要在启动器「微信桥接」页点「重启桥接」才生效。account=固定用哪个微信号（微信双开/多账号时一定要选，填账号目录名 / wxid / 昵称都行；留空=自动选「最近活跃」，可能选到另一个号）——一般不用手填，在启动器「微信桥接」页点一下账号卡就行；accountGuard=认不出哪个窗口是所选账号时宁可不发（默认 true）；windowHwnd=手动钉微信主窗句柄（调试用，0=自动）；staleAfterSec=多久没新消息就当她去忙了（3.9 起没有游戏休息/离开回来/排队补发的开关了）；ignoreSenders=这些会话永不回复；dbDir=微信文件保存位置（留空会自动找：先看正在运行的微信打开了哪些文件，再扫各个盘根目录；找不到时把微信「设置→文件管理」里的路径填这里）；bgSend=零焦点发送通道（默认开：用窗口消息打字+点按钮，全程不抢前台；失败才退回前面的通道）；pipelineWorkers=同时处理几个会话（默认 4；同一会话永远串行，改 1 = 全部串行）；pipelineQueueLimit=单个会话最多积压几条（超出丢最早的）",
     "dbDir": "",
     "account": "",
     "accountGuard": true,
@@ -120,6 +120,7 @@
     "staleAfterSec": 120,
     "keyboardFallback": true,
     "backgroundSend": true,
+    "imageFetchMode": "clear",
     "bgSend": {
       "_说明": "零焦点发送（见 docs/微信消息后台发送.md）：用窗口消息打字 + 点发送按钮，全程不抢前台。enabled=总开关；charGapMs=每个字符的间隔毫秒数（20~80，太小会丢字）；charMode=WM_CHAR 的编码语义（auto=按微信版本自动；utf16=微信 4.2+；gbk=微信 4.1 及以前。中文发出去是乱码时先调这里，也可以在启动器「微信桥接 → 编码」里改）；verify=发完回读输入框是否清空（关掉省 0.5 秒）；fallbackToForeground=这条通道失败时要不要退回会抢前台的旧通道（设 false = 绝不抢前台，代价是失败时这条不发）；stripUnencodable=emoji 之类 GBK 编不了的字符是跳过还是整条退回旧通道；unhideWindow=微信缩在托盘里时用「显示但不激活」把它拉出来（不抢前台）。要求：微信窗口已显示、两边权限一致（都普通或都管理员）、中文系统。",
       "enabled": true,
@@ -152,8 +153,9 @@
       "outboundHeaders": {}
     }
   },
+  "agentTools": { "enabled": true, "webSearch": true, "plugins": [] },
   "websearch": {
-    "_说明": "问天气/新闻等实时问题时联网现搜。本地 Bing/360 始终开启；api.enabled 只控制是否额外调用第三方搜索 API。city 填你所在的城市（比如「上海」），问她天气时才准；留空就按她收到的原话搜（可能搜到别的城市）。",
+    "_说明": "搜索路线随聊天模型自动锁定：DeepSeek Flash 用原生搜索；DeepSeek Pro 强制跟随 DeepSeek 搜索 API；千问 3.7/3.8/4.0 使用千问官方搜索。其他聊天模型才读取 api.enabled、providers 和已保存的 DS/千问 Key；关闭 API 后仍可用 Bing/360。city 可填所在城市（比如「上海」）。",
     "enabled": true,
     "city": "",
     "timeoutMs": 8000,
@@ -209,6 +211,10 @@
     "timeoutMs": 90000,
     "maxSeconds": 120
   },
+  "cover": {
+    "_说明": "翻唱插件原音频投递的宿主根目录。必须填绝对路径；留空表示完全不开放 message.sendCover@1。插件自己的 dataDir 不能替代这里。",
+    "dataRoot": ""
+  },
   "storage": {
     "_说明": "媒体缓存（微信图片/表情包/语音 wav）清理策略：启动时按天数+总量清一次",
     "mediaKeepDays": 7,
@@ -219,7 +225,6 @@
     "_说明": "功能开关。关掉 = 回到旧行为，也可以直接在调试台「功能开关」卡片里勾。",
     "stickers": false,
     "groupAddressGuard": true,
-    "fightQuoteCheck": true,
     "mediaCleanup": true,
     "memorySnapshot": true
   },

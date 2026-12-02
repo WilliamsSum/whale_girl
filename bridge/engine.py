@@ -13,7 +13,7 @@
   4. config.json 里 gateway.wechat.enabled = true（脚本会读 token）
 
 用法：
-  python examples/wechatauto_bridge.py
+  python bridge/__main__.py
 
 发送通道（按优先级，前一条失败才试下一条）：
   0. 零焦点通道  PostMessage 伪焦点 + GBK 字节 WM_CHAR + 点发送按钮
@@ -102,6 +102,7 @@ GROUP_MAX_BATCH_WAIT_MS = 5000
 # 配置读取失败时仍使用这些安全默认值。
 KEYBOARD_FALLBACK = True
 BACKGROUND_SEND = True
+IMAGE_FETCH_MODE = 'clear'
 MOMENTS_FORCE_FOREGROUND = False
 ACCOUNT_GUARD = True
 WINDOW_HWND = 0

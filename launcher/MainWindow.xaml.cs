@@ -64,6 +64,8 @@ namespace WhaleLauncher
         public MainWindow()
         {
             InitializeComponent();
+            // 页级样式在创建第一个页面前读回；文件缺失/非法时它不产生任何本地资源。
+            PageAppearance.Load();
 
             var dir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
             _sup = new RuntimeSupervisor(dir);
@@ -111,6 +113,12 @@ namespace WhaleLauncher
                     }
                 }
                 catch (Exception ex) { _sup.SayWarn("手机控制接口启动失败：" + ex.GetType().Name + " · " + ex.Message); }
+                try
+                {
+                    var upgrades = await _pluginMarket.UpgradeLegacyAsync();
+                    foreach (var result in upgrades) _sup.SayWarn(result.Message);
+                }
+                catch (Exception ex) { _sup.SayWarn("旧协议插件检查失败：" + ex.GetType().Name + " · " + ex.Message); }
                 await SilentUpdateCheckAsync(allowBlocking: true);
                 await CheckNoticesAsync(showPopups: true);
                 await RefreshAsync();
@@ -592,6 +600,12 @@ namespace WhaleLauncher
         private async Task RunUpdateAsync(ManifestCheck chk, bool askFirst)
         {
             if (_updating || chk == null || chk.Manifest == null) return;
+            var lockDetail = "";
+            if (_sup.MemoryMigrationRunning || _sup.MigrationLockActive(out lockDetail))
+            {
+                StatusLine.Text = "更新暂缓：" + (string.IsNullOrEmpty(lockDetail) ? "记忆转换进行中。" : lockDetail);
+                return;
+            }
             var latest = chk.Manifest.Latest;
 
             if (askFirst)
@@ -599,13 +613,15 @@ namespace WhaleLauncher
                 if (!AppDialog.Confirm(this,
                     "发现新版本 v" + latest + "（当前 v" + chk.Current + "）。\n\n"
                     + (chk.Manifest.Message.Length > 0 ? chk.Manifest.Message + "\n\n" : "")
-                    + "更新会下载官方安装包，校验 SHA256 后覆盖安装；data\\ 和 config.json 不会被改动。\n"
+                    + "恢复步骤：https://bot.zyyc.cc/guide/#recovery\n"
+                    + "更新会下载官方安装包，校验 SHA256 后覆盖安装。首次启动可能转换记忆并替换旧协议插件，请先备份完整安装目录。\n"
                     + "更新期间启动器会退出，结束后自动重新打开。\n\n现在更新吗？",
                     "检查更新", okText: "现在更新", cancelText: "稍后",
-                    warningText: UpdateManifestService.ReleaseWarning(chk.Manifest))) return;
+                    warningText: UpdateManifestService.ReleaseWarning(chk.Manifest), critical: true)) return;
             }
 
             _updating = true;
+            _sup.UpdateInProgress = true;
             BtnUpdate.IsEnabled = false;
             ShowUpdateProgress("正在更新…", -1);
             try
@@ -623,6 +639,12 @@ namespace WhaleLauncher
                         AppDialog.Show(this,
                             "必须更新到 v" + latest + " 才能继续使用，但自动更新失败了：\n\n" + outcome.Error,
                             "必须更新", danger: true);
+                        if (_sup.MemoryMigrationRunning || _sup.MigrationLockActive(out _))
+                        {
+                            HideUpdateProgress();
+                            StatusLine.Text = "记忆转换已开始，更新暂缓退出；请等转换结束后重新检查更新。";
+                            return;
+                        }
                         Application.Current.Shutdown();
                         return;
                     }
@@ -635,12 +657,19 @@ namespace WhaleLauncher
                 // 这里不能再重启自己，否则会跟安装器抢同一个 exe。
                 StatusLine.Text = "正在安装 v" + latest + "，启动器会退出并在安装完成后自动重新打开…";
                 await Task.Delay(800);
+                if (_sup.MemoryMigrationRunning || _sup.MigrationLockActive(out _))
+                {
+                    HideUpdateProgress();
+                    StatusLine.Text = "记忆转换已开始，更新暂缓退出；请等转换结束后重新检查更新。";
+                    return;
+                }
                 Application.Current.Shutdown();
                 return;
             }
             finally
             {
                 _updating = false;
+                _sup.UpdateInProgress = false;
                 BtnUpdate.IsEnabled = true;
             }
         }
@@ -673,6 +702,15 @@ namespace WhaleLauncher
         /// <summary>更新中关窗口：说清楚关掉也不会中断，让用户自己决定。</summary>
         private void OnClosingDuringUpdate(object sender, System.ComponentModel.CancelEventArgs e)
         {
+            var lockDetail = "";
+            if (_sup.MemoryMigrationRunning || _sup.MigrationProcessActive(out lockDetail))
+            {
+                e.Cancel = true;
+                StatusLine.Text = string.IsNullOrEmpty(lockDetail)
+                    ? "记忆转换工具还在运行，请等它结束后再关闭。"
+                    : lockDetail + "请等它结束后再关闭。";
+                return;
+            }
             if (!_updating || _closingAfterSave) return;
             if (!AppDialog.Confirm(this,
                 "更新还在进行。\n\n" +
@@ -684,6 +722,9 @@ namespace WhaleLauncher
         private void ApplyAppearance()
         {
             var dark = Appearance.IsDark;
+            // 字体族和基准字号由主题包决定；没有主题时就是原来的 Microsoft YaHei UI / 12.5。
+            FontFamily = new FontFamily(Appearance.UiFontFamily);
+            FontSize = Appearance.BaseFontSize;
             if (IconMoon != null)
             {
                 IconMoon.Visibility = dark ? Visibility.Visible : Visibility.Collapsed;
@@ -713,6 +754,10 @@ namespace WhaleLauncher
                 ApplyTitleBar();
                 _appliedTitleTheme = Appearance.Theme;
             }
+
+            // 页级样式取"全局尺寸 × 页面缩放"，全局值刚被上面刷新过，这里一并重算。
+            // 弹窗/更新横幅不在页面子树里，不受影响。
+            PageAppearance.RefreshAll();
         }
 
         // 顶栏和系统标题栏只跟深浅主题走，拖滑块 / 改颜色时不用重复刷。
@@ -880,6 +925,10 @@ namespace WhaleLauncher
                     page = new PlaceholderPage(key, "这一页创建失败了：" + ex.Message);
                 }
                 _pages[key] = page;
+                // 页级样式挂在页根本身：页面缓存复用时本地资源仍在，切主题时由
+                // ApplyAppearance → PageAppearance.RefreshAll() 统一重算。
+                var pageId = PageAppearance.PageIdFor(key);
+                if (pageId != null) PageAppearance.Attach(pageId, page);
             }
             _currentNav = target;
             Host.Content = page;
@@ -919,8 +968,9 @@ namespace WhaleLauncher
 
         private void OnOpenSponsor(object sender, RoutedEventArgs e) => OpenExternal(SponsorPage, "打开赞助页面失败");
 
-        private void OnOpenVersionHistory(object sender, RoutedEventArgs e)
-            => AppDialog.ShowContent("历史版本", new VersionHistoryPanel(url => OpenExternal(url, "打开安装包下载失败")));
+        /// <summary>常驻 Star 入口：和状态页那条细条用同一个仓库地址。</summary>
+        private void OnOpenStar(object sender, RoutedEventArgs e)
+            => OpenExternal(StarPrompt.RepositoryUrl, "打开 GitHub 失败");
 
         private void OpenExternal(string url, string failureTitle)
         {
@@ -942,6 +992,7 @@ namespace WhaleLauncher
             if (_busy) return;
             _busy = true;
             BtnToggle.IsEnabled = BtnRestart.IsEnabled = false;
+            var startFailure = "";
             try
             {
                 if (AnythingRunning)
@@ -954,12 +1005,19 @@ namespace WhaleLauncher
                 {
                     _sup.Say("— 启动中 —");
                     await _sup.StartAllAsync(clearRestartHistory: false);
+                    startFailure = _sup.LastStartFailure;
                 }
             }
             finally
             {
                 _busy = false;
                 await RefreshAsync();
+                if (!string.IsNullOrEmpty(startFailure))
+                {
+                    // RefreshAsync 会把状态行改回“就绪”；失败必须最后覆盖并立即弹窗。
+                    StatusLine.Text = startFailure;
+                    AppDialog.Show(this, startFailure, "启动失败", danger: true);
+                }
             }
         }
 
@@ -968,17 +1026,24 @@ namespace WhaleLauncher
             if (_busy) return;
             _busy = true;
             BtnToggle.IsEnabled = BtnRestart.IsEnabled = false;
+            var startFailure = "";
             try
             {
                 _sup.Say("— 重启中 —");
                 await Task.Run(() => _sup.StopAll());
                 await Task.Delay(600);
                 await _sup.StartAllAsync(clearRestartHistory: false);
+                startFailure = _sup.LastStartFailure;
             }
             finally
             {
                 _busy = false;
                 await RefreshAsync();
+                if (!string.IsNullOrEmpty(startFailure))
+                {
+                    StatusLine.Text = startFailure;
+                    AppDialog.Show(this, startFailure, "启动失败", danger: true);
+                }
             }
         }
 

@@ -7,13 +7,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { Bot } = require('../src/pipeline/chat');
+const { Bot } = require('../src/pipeline/bot');
 const { Store } = require('../src/memory/store');
 const { DEFAULT_CONFIG } = require('../src/infra/config');
 
 function makeConfig(overrides = {}) {
   const cfg = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
-  cfg.persona.newBehavior = false;
   if (overrides.group) Object.assign(cfg.group, overrides.group);
   if (overrides.chat) Object.assign(cfg.chat, overrides.chat);
   if (overrides.memory) cfg.memory = { ...(cfg.memory || {}), ...overrides.memory };
@@ -62,13 +61,12 @@ const groupMsg = (text, extra = {}) => ({
   ...extra,
 });
 
-test('讨论和多分句回复仍遵守私聊群聊整轮字数设置', async () => {
-  const config = makeConfig({ chat: { privateMaxChars: 40, groupMaxChars: 20, discussionMaxChars: 400, emojiChance: 1 } });
+test('多分句回复仍遵守私聊群聊整轮字数设置', async () => {
+  const config = makeConfig({ chat: { privateMaxChars: 40, groupMaxChars: 20, emojiChance: 1 } });
   const { bot, cleanup } = makeBot({ config });
   try {
     for (const [message, limit] of [[privateMsg, 40], [groupMsg, 20]]) {
       const decision = await bot.decide(message('为什么今天你觉得这么开心', { atMe: true }));
-      decision.msg.discussion = true;
       bot.rng = () => 0;
       const bubbles = bot.finalize(decision, '这是一段非常长的回答'.repeat(30) + '，' + '还有很多补充解释'.repeat(30));
       assert.ok(Array.from(bubbles.join('')).length <= limit, bubbles.join(''));
@@ -84,15 +82,14 @@ test('追加表情按整轮剩余字数决定，完整保留能放下的表情',
       const limit = chatType === 'group' ? 20 : 40;
       for (const maxBubbles of [1, 2]) {
         config.chat.maxBubbles = maxBubbles;
-        for (const discussion of [false, true]) {
-          for (const source of ['kaomoji', 'random-emoji', 'model-emoji']) {
-            for (const size of ['short', 'boundary', 'full']) {
+        for (const source of ['kaomoji', 'random-emoji', 'model-emoji']) {
+          for (const size of ['short', 'boundary', 'full']) {
               let draws = 0;
               bot.rng = () => source === 'random-emoji' && draws++ === 1 ? 0.75 : 0;
-              const decision = { action: 'reply', key: 'web:' + chatType, msg: { chatType, discussion, text: '原消息' } };
+              const decision = { action: 'reply', key: 'web:' + chatType, msg: { chatType, text: '原消息' } };
               const body = size === 'short' ? '好呀' : '答'.repeat(size === 'full' ? limit : limit - 1);
               const bubbles = bot.finalize(decision, body + (source === 'model-emoji' ? '🐋' : ''));
-              const label = JSON.stringify({ chatType, maxBubbles, discussion, source, size });
+              const label = JSON.stringify({ chatType, maxBubbles, source, size });
               assert.ok(Array.from(bubbles.join('')).length <= limit, label);
               assert.ok(bubbles.length <= maxBubbles, label);
               if (size === 'full' || (size === 'boundary' && (maxBubbles === 1 || source === 'kaomoji'))) {
@@ -101,11 +98,25 @@ test('追加表情按整轮剩余字数决定，完整保留能放下的表情',
                 const extra = source === 'kaomoji' ? '(๑•̀ㅂ•́)و✧' : '🐋';
                 assert.deepEqual(bubbles, maxBubbles === 1 ? [body + ' ' + extra] : [body, extra], label);
               }
-            }
           }
         }
       }
     }
+  } finally { cleanup(); }
+});
+
+test('发一个「？」不再自动接、也不再原样回问号，交给模型', async () => {
+  const { bot, cleanup } = makeBot();
+  try {
+    const group = await bot.decide(groupMsg('？'));
+    assert.equal(group.action, 'ignore', '群里没 @ 她时不再被一个问号叫出来');
+    assert.equal(group.reason, 'question_mark');
+    const groupAddressed = await bot.decide(groupMsg('？', { atMe: true }));
+    assert.equal(groupAddressed.action, 'reply');
+    assert.equal(groupAddressed.canned, undefined, '@ 她只发「？」也走模型，不用固定话术');
+    const priv = await bot.decide(privateMsg('？'));
+    assert.equal(priv.action, 'reply');
+    assert.equal(priv.canned, undefined, '私聊问号同样走模型');
   } finally { cleanup(); }
 });
 
@@ -292,9 +303,21 @@ test('消息里有链接时会先读链接，并把内容写进提示词', async
   assert.equal(d.action, 'reply');
   assert.match(promptOf(d), /对方发的链接/);
   assert.match(promptOf(d), /猫猫跳舞视频/);
-  assert.match(promptOf(d), /失败时准确说明未取得内容/);
+  assert.match(promptOf(d), /只有标题或摘要时不当作完整内容/);
+  assert.match(promptOf(d), /不猜视频情节/);
   assert.doesNotMatch(promptOf(d), /你刚点开看了这些信息/);
   cleanup();
+});
+
+test('读到网页正文片段时只按实际取得的片段回答', async () => {
+  const linkReader = async (url) => ({ ok: true, url, kind: 'web', title: '演示文章', article: '正文里的独立证据' });
+  const { bot, cleanup } = makeBot({ linkReader });
+  try {
+    const d = await bot.decide(privateMsg('读一下 https://example.com/article'));
+    assert.equal(d.action, 'reply');
+    assert.match(promptOf(d), /正文片段：正文里的独立证据/);
+    assert.match(promptOf(d), /读到正文片段时只依据取得的片段/);
+  } finally { cleanup(); }
 });
 
 test('链接读不到时也不会崩', async () => {
@@ -313,6 +336,11 @@ test('魔咒：主人输入才生效，其他人输入无效', async () => {
   assert.equal(denied.action, 'reply', '非主人魔咒按普通对话处理');
   assert.equal(denied.commandType, undefined);
   assert.equal(bot.store.getState(denied.key).adminUntil || 0, 0);
+  assert.doesNotMatch(JSON.stringify(denied.msg), /test-spell/);
+  assert.match(JSON.stringify(denied.turns), /已隐藏/);
+  assert.doesNotMatch(JSON.stringify(denied.turns), /test-spell/);
+  assert.doesNotMatch(promptOf(denied), /test-spell/);
+  assert.doesNotMatch(JSON.stringify(bot.store.messages(denied.key, 20)), /test-spell/);
 
   const ok = await bot.decide(privateMsg('test-spell', { platform: 'wechat', senderName: 'Master', senderId: 'wxid_test_master' }));
   assert.equal(ok.action, 'command');
@@ -525,7 +553,7 @@ test('群禁言魔咒只给同一个微信私聊里的主人，并在 30 分钟�
   assert.notEqual((await bot.decide(owner('test-spell', { senderId: 'guest' }))).commandType, 'admin_spell');
   assert.equal((await bot.decide(owner('test-spell'))).commandType, 'admin_spell');
   assert.equal((await bot.decide(owner('禁言 测试群', { chatId: 'another-chat' }))).commandType, 'admin_hint');
-  assert.equal((await bot.decide(owner('禁言 测试群', { senderId: 'guest' }))).commandType, 'admin_hint');
+  assert.equal((await bot.decide(owner('禁言 测试群', { senderId: 'guest' }))).commandType, undefined);
   assert.equal((await bot.decide(owner('禁言 测试群'))).commandType, 'admin');
   assert.deepEqual(config.group.mutedGroups, ['测试群']);
   const otherGroup = await bot.decide(groupMsg('@鲸鲸 在吗', { chatTitle: '测试讨论群', atMe: true }));
@@ -541,24 +569,6 @@ test('群禁言魔咒只给同一个微信私聊里的主人，并在 30 分钟�
   await bot.decide(owner('test-spell-updated'));
   await bot.decide(owner('退出管理'));
   assert.equal((await bot.decide(owner('禁言 测试群'))).commandType, 'admin_hint');
-});
-
-test('讨论只按当前消息判断，同会话短句及旧讨论存档不触发长篇回复', async () => {
-  const { bot, cleanup } = makeBot();
-  const d1 = await bot.decide(privateMsg('你觉得人应该追求稳定还是冒险'));
-  assert.equal(d1.msg.discussion, true);
-  const state = bot.store.getState(d1.key);
-  state.discussUntil = Date.now() + 10 * 60000;
-  for (const text of ['我调了一下', '唉还得调啊', '好的', '在吗']) {
-    const next = await bot.decide(privateMsg(text));
-    assert.equal(next.msg.discussion, false, text);
-    assert.equal(state.discussUntil, 0);
-    assert.doesNotMatch(next.system + (next.tail || ''), /【认真讨论模式】/);
-  }
-  assert.equal((await bot.decide(privateMsg('你觉得人应该追求稳定还是冒险'))).msg.discussion, true);
-  const d2 = await bot.decide(privateMsg('在吗', { chatId: 's2' }));
-  assert.equal(d2.msg.discussion, false);
-  cleanup();
 });
 
 test('管理员能调上下文长度和主动/观点开关', async () => {
@@ -597,7 +607,7 @@ test('普通人把昵称改成主人名也不能提权', async () => {
   cleanup();
 });
 
-test('主人骂她也不会进入回怼库', async () => {
+test('主人骂她按普通回复处理，不进入固定话术', async () => {
   const { bot, cleanup } = makeBot();
   const result = await bot.handle(groupMsg('@鲸鲸 傻逼', {
     atMe: true,
@@ -605,7 +615,6 @@ test('主人骂她也不会进入回怼库', async () => {
     senderId: 'wxid_test_master',
   }));
   assert.equal(result.action, 'reply');
-  assert.notEqual(result.reason, 'clapback');
   cleanup();
 });
 

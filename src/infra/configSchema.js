@@ -1,5 +1,6 @@
 'use strict';
 
+const path = require('node:path');
 const { getByPath } = require('./objpath');
 const time = require('./time');
 const { parseBoolean, parseNumber } = require('./configValues');
@@ -26,6 +27,7 @@ const FIELDS = {
   'vision.apiKey': API_KEY_SPEC,
   'voice.apiKey': API_KEY_SPEC,
   'websearch.deepseek.apiKey': API_KEY_SPEC,
+  'websearch.qwen.apiKey': API_KEY_SPEC,
   'websearch.zhihu.accessSecret': API_KEY_SPEC,
   // ---- 服务 ----
   'server.port': { type: 'int', min: 0, max: 65535 },
@@ -47,6 +49,9 @@ const FIELDS = {
   // 连续消息收集：私信和群聊共用安静窗口；群聊另有从首条开始的最大等待。
   'chat.messageSettleMs': { type: 'int', min: 0, max: 10000 },
   'chat.groupMaxBatchWaitMs': { type: 'int', min: 0, max: 60000 },
+  'agentTools.enabled': { type: 'bool' },
+  'agentTools.webSearch': { type: 'bool' },
+  'agentTools.plugins': { type: 'pluginIds' },
 
   // ---- 采样参数 ----
   'deepseek.temperature': { type: 'float', min: 0, max: 2 },
@@ -107,6 +112,7 @@ const FIELDS = {
   'voice.model': { type: 'string', maxLen: 120 },
   'voice.timeoutMs': { type: 'int', min: 1000, max: 300000 },
   'voice.maxSeconds': { type: 'int', min: 1, max: 600 },
+  'cover.dataRoot': { type: 'absolutePath', maxLen: 1000, redactValue: true },
 
   // ---- 联网 / 链接 ----
   'links.enabled': { type: 'bool' },
@@ -118,9 +124,6 @@ const FIELDS = {
   'websearch.api.enabled': { type: 'bool' },
   'websearch.api.followChat': { type: 'bool' },
   'websearch.zhihu.dailyLimit': { type: 'int', min: 0, max: 100000 },
-  // 语义路由（每句话先问一次模型「要不要联网」）：不配时只在像问句/命中事实词时才问；
-  // true 则每句都问（更准，每句多 ~2 秒）；false 则完全按关键词。
-  'websearch.semanticRoute': { type: 'bool' },
   // 环境块（提示词里的 <env>）：地点只到区，时区留空就用系统自己的。
   // 太长的地址一定是把门牌粘进来了，直接拒掉，别等到拼提示词时才截断。
   'env.location': { type: 'string', maxLen: 40, redactValue: true },
@@ -152,6 +155,7 @@ const FIELDS = {
 
   // ---- 微信桥接（bridge/engine.py 直接读这几个）----
   'wechat.backgroundSend': { type: 'bool' },
+  'wechat.imageFetchMode': { type: 'enum', values: ['clear', 'window'] },
   'wechat.keyboardFallback': { type: 'bool' },
   'wechat.whitelistOnly': { type: 'bool' },
   'wechat.accountGuard': { type: 'bool' },
@@ -178,6 +182,9 @@ const FIELDS = {
   'wechat.bgSend.unhideWindow': { type: 'bool' },
   'wechat.pipelineWorkers': { type: 'int', min: 1, max: 16 },
   'wechat.pipelineQueueLimit': { type: 'int', min: 1, max: 32 },
+  // 插件页免责声明阅读确认：与配置共用一份来源；哈希对应当前内嵌免责声明正文。
+  'plugins.disclaimer.acknowledged': { type: 'bool' },
+  'plugins.disclaimer.documentHash': { type: 'string', maxLen: 64 },
 };
 
 function describe(expected) {
@@ -197,6 +204,8 @@ function describe(expected) {
       return 'IANA 时区（如 Asia/Shanghai；留空 = 系统时区）';
     case 'enum':
       return `以下之一：${(expected.values || []).join(' / ')}`;
+    case 'absolutePath':
+      return '绝对路径（留空表示不开放）';
     default:
       return expected.type;
   }
@@ -209,6 +218,11 @@ function shownValue(value, spec) {
 
 /** 校验单个值；返回错误文字，或 null 表示通过。 */
 function checkValue(value, spec) {
+  if (spec.type === 'pluginIds') {
+    return Array.isArray(value) && value.length <= 32 && new Set(value).size === value.length
+      && value.every(id => typeof id === 'string' && /^[a-z][a-z0-9-]{0,47}$/.test(id))
+      ? null : '请填最多 32 个不重复的插件 ID，一行一个';
+  }
   if (spec.type === 'bool') {
     // 老配置里有写成字符串的 "false"；只要值本身合法就放行
     if (parseBoolean(value) !== undefined) return null;
@@ -258,6 +272,14 @@ function checkValue(value, spec) {
     // Key 这类透传凭据不该夹空白：粘贴时带上的换行/空格会让请求头直接失效。
     if (spec.noWhitespace && /\s/.test(value)) return `不能包含空格或换行`;
     if (spec.maxLen && value.length > spec.maxLen) return `太长（最多 ${spec.maxLen} 个字符）`;
+    return null;
+  }
+  if (spec.type === 'absolutePath') {
+    if (typeof value !== 'string') return `应该是字符串，实际是 ${shownValue(value, spec)}`;
+    const text = value.trim();
+    if (!text) return null;
+    if (/\0/.test(text) || !path.isAbsolute(text)) return '必须是绝对路径；留空表示不开放';
+    if (spec.maxLen && text.length > spec.maxLen) return `太长（最多 ${spec.maxLen} 个字符）`;
     return null;
   }
   return null;

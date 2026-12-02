@@ -247,7 +247,7 @@ class LoopMixin:
             u = self.gui._get_uia()
             self.UIA_CACHE['u'] = u
             if u is None:
-                G.log('发送通道预热：UIA 不可用（只剩 OCR 兜底，先跑 examples/uia_selftest.py，它会往文件传输助手发一条）')
+                G.log('发送通道预热：UIA 不可用（只剩 OCR 兜底，先跑 bridge/tools/uia_selftest.py，它会往文件传输助手发一条）')
                 self.explain_uia_failure()
             else:
                 win = getattr(u, '_win', None)
@@ -335,6 +335,11 @@ class LoopMixin:
         gate_logged = False
         hb_misses = 0
         background_uia_paused = False
+        try:
+            import ctypes
+            bridge_elevated = bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except (AttributeError, OSError):
+            bridge_elevated = None
         while True:
             try:
                 resting = False
@@ -386,6 +391,8 @@ class LoopMixin:
                         background_uia_paused = True
                         G.log_warn('[!] UIA 后台检查连续失败，已暂停后台预热和重建，避免反复触碰微信；实际发送仍按原流程检查，重连桥接后恢复后台检查')
                 payload = {'platform': 'wechat', 'uia': uia_now, 'rest': resting, 'listener': self.listener_alive(), 'ffmpeg': self.ffmpeg_available(), 'account': self.db.account, 'account_wxid': self.db.wxid, 'account_nick': self._self_nick, 'account_ok': bool(self.ACCOUNT.get('verified')), 'account_why': str(self.ACCOUNT.get('why') or ''), 'account_guard': bool(G.ACCOUNT_GUARD), 'window': self.wechat_window_state()}
+                payload['wechat_pid'] = self.verified_wechat_pid()
+                payload['bridge_elevated'] = bridge_elevated
                 headers = {'x-whale-bridge': '1'}
                 if self.token:
                     headers['x-bot-token'] = self.token
@@ -493,7 +500,8 @@ class LoopMixin:
             G.REMINDER_RUNNER = G.start_reminder_watch(
                 http=G.LOCAL_HTTP, base=base, token=self.token,
                 send_text=self.send_text, send_at=self.send_at,
-                send_voice=self.send_voice_reply, display_name=self.display_name, log=G.log)
+                send_voice=self.send_voice_reply, send_cover=self.send_cover_reply,
+                display_name=self.display_name, log=G.log)
             G.log('提醒调度已启动（到点准点发）')
             return G.REMINDER_RUNNER
         except Exception as e:

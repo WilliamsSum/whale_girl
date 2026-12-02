@@ -41,7 +41,7 @@ test('统一提示、确认、输入和文本弹层不创建独立窗口', () =>
   }
   assert.match(readLauncher('AppFilePicker.cs'), /确认覆盖/);
   const picker = readLauncher('AppFilePicker.cs');
-  assert.match(picker, /if \(!save\) name\.Clear\(\)/);
+  assert.match(picker, /if \(!save && !folder\) name\.Clear\(\)/);
   assert.match(picker, /path\.PreviewKeyDown/);
   assert.match(picker, /Directory\.Exists\(file\)/);
   assert.match(dialog, /DockPanel\.SetDock\(header, Dock\.Top\)/);
@@ -155,19 +155,13 @@ test('侧栏有官网和赞助入口，链接直连公开地址', () => {
   assert.match(code, /ProcessStartInfo\(url\)\s*\{\s*UseShellExecute\s*=\s*true\s*\}/, '链接应交给系统默认浏览器');
 });
 
-test('左下角历史版本从 GitHub 分页读取，只展示已上传的安装包', () => {
+test('启动器移除历史版本入口，恢复说明转到官网', () => {
   const view = readLauncher('MainWindow.xaml');
   const code = readLauncher('MainWindow.xaml.cs');
-  const panel = readLauncher('Views/VersionHistoryPanel.cs');
-  const footer = view.split('DockPanel.Dock="Bottom" Margin="12,10,0,0"')[1].split('<ListBox x:Name="Nav"')[0];
-  assert.match(footer, /Content="历史版本"[^>]*Click="OnOpenVersionHistory"/);
-  assert.match(code, /OnOpenVersionHistory[\s\S]*AppDialog\.ShowContent\("历史版本", new VersionHistoryPanel/);
-  assert.match(panel, /"https:\/\/api\.github\.com\/repos\/" \+ Repository \+ "\/releases"/);
-  assert.match(panel, /GetArrayLength\(\) < 100/);
-  assert.match(panel, /JsonRead\.Str\(asset, "state"\) == "uploaded"/);
-  assert.match(panel, /name\.EndsWith\("-setup\.exe"[\s\S]*name\.EndsWith\("\.msi"/);
-  assert.match(panel, /if \(files\.Count == 0\) continue/);
-  assert.doesNotMatch(panel, /zipball|tarball|\/archive\//);
+  assert.doesNotMatch(view, /BtnVersionHistory|OnOpenVersionHistory|Content="历史版本"/);
+  assert.doesNotMatch(code, /OnOpenVersionHistory|new VersionHistoryPanel/);
+  assert.ok(!fs.existsSync(path.join(__dirname, '../launcher/Views/VersionHistoryPanel.cs')));
+  assert.ok(code.includes("https://bot.zyyc.cc/guide/#recovery"));
 });
 
 test('表情包、发送方式与语音开关提示前台焦点占用', () => {
@@ -227,13 +221,13 @@ test('人设页按四层分组，维护与能力开关不再混入角色设置',
 
 test('实现开关唯一收纳到设置高级组，已有专页能力不再重复', () => {
   const settings = readLauncher('Views/SettingsPage.xaml.cs');
-  for (const key of ['envContext', 'relations', 'groupAddressGuard', 'fightQuoteCheck', 'staticSystem', 'memorySnapshot', 'mediaCleanup']) {
+  for (const key of ['envContext', 'relations', 'groupAddressGuard', 'memorySnapshot', 'mediaCleanup']) {
     assert.equal(settings.split(`Path = "features.${key}"`).length - 1, 1);
   }
-  assert.doesNotMatch(settings, /Path = "features\.(stickers|javascriptPlugins)"/);
+  assert.doesNotMatch(settings, /Path = "features\.(stickers|plugins|javascriptPlugins)"/);
 });
 
-test('所有人设可编辑和打包分享，新版开关默认打开，说明默认折叠', () => {
+test('所有人设可编辑和打包分享，不再显示新旧版行为开关', () => {
   const xaml = readLauncher('Views/PersonaPage.xaml');
   const code = readLauncher('Views/PersonaPage.xaml.cs');
   const dialog = readLauncher('AppDialog.cs');
@@ -248,9 +242,8 @@ test('所有人设可编辑和打包分享，新版开关默认打开，说明�
   assert.match(code, /\/api\/persona\/preset\/rename/, '改名要走预设重命名接口');
   assert.match(code, /\/api\/persona\/preset\/delete/, '删除要走预设删除接口');
   assert.doesNotMatch(code, /_locked|ApplyPersonaEditState/);
-  assert.match(xaml, /x:Name="ChkNewBehavior"[^>]*IsChecked="True"/);
-  assert.match(xaml, /小贴士 · 新旧版区别" IsExpanded="False"/);
-  assert.match(code, /newBehavior = ChkNewBehavior\.IsChecked == true/);
+  assert.doesNotMatch(xaml, /ChkNewBehavior|小贴士 · 新旧版区别|新版人设行为/);
+  assert.doesNotMatch(code, /ChkNewBehavior|newBehavior/);
   assert.match(xaml, /Content="打包分享".*Click="OnExportPersona"/);
   assert.match(xaml, /Content="仅分享提示词".*Click="OnExportPrompt"/);
   assert.match(code, /OnExportPrompt[\s\S]*ExportPersonaAsync\(true\)/);
@@ -333,12 +326,22 @@ test('诊断页内置 UIA 自检与数据维护，不用再开 bat', () => {
   }
   assert.ok(code.includes('memory-tool.js'), '备份/恢复应该走 memory-tool.js');
   assert.ok(code.includes('factory-reset.ps1'), '重置全部应该走 factory-reset.ps1');
-  assert.match(code, /_sup\.StopAll\(\)/, '恢复记忆前必须先停内核');
+  assert.match(code, /await _sup\.StopAllAsync\(\)[\s\S]*WaitForPortClosedAsync/, '恢复/重置前必须异步停止并确认端口关闭');
   assert.ok(xaml.includes('uia-check.py') || code.includes('uia-check.py'), 'UIA 自检入口');
   assert.equal((code.match(/AppDialog\.Confirm\(/g) || []).length >= 2, true, '重置全部必须两次应用内确认');
   // 命令行工具要给启动器吐 JSON 列表
   const tool = readLauncher('../scripts/memory-tool.js');
   assert.match(tool, /--json/, 'memory-tool list 要支持 --json');
+});
+
+test('诊断页检查微信和桥接的权限，独立检查微信 UIA', () => {
+  const code = readLauncher('Views/DiagPage.xaml.cs');
+  assert.doesNotMatch(code, /AddCheck\("管理员权限", admin/);
+  assert.match(code, /AddCheck\("微信桥接权限", permissionOk, permissionDetail\)/);
+  assert.match(code, /WechatPermission\.ReadWechatElevation\(boundWechatPid\)/);
+  assert.match(code, /s\.BrOnline \? s\.BrElevated : launcherElevated/);
+  assert.match(code, /null => \("ℹ", "Muted"\)/);
+  assert.match(code, /AddCheck\("UIA 可用", s\.BrUia,/);
 });
 
 test('卡片不再把 DropShadowEffect 挂在内容上，避免竖线/糊字', () => {
@@ -378,8 +381,12 @@ test('所有文本输入框共用一套 TextBox 模板，聚焦加粗边框不�
 test('时间输入统一走 TimeField：日记用 Clock，搭话用 Ranges，设置页能改全局时区', () => {
   const field = readLauncher('TimeField.cs');
   assert.ok(field.includes('TryNormalizeClock') && field.includes('TryNormalizeRanges'), 'TimeField 缺少统一解析入口');
-  assert.match(field, /24:00/, '时间段结束点应该支持 24:00');
-  assert.match(field, /Replace\('：', ':'\)/, '24:00 的全角冒号也应规范化');
+  // 解析核心放在 WPF-free 的 PluginSettingFormats 里（插件设置面板保存时要按同一套规则归一化），
+  // TimeField 现在只做转发；24:00 与全角冒号的规则跟着实现走，两处不能各写一份。
+  const formats = readLauncher('PluginSettingFormat.cs');
+  assert.match(field, /PluginSettingFormats\.TryNormalizeClock/, 'TimeField 应该复用共享解析');
+  assert.match(formats, /24:00/, '时间段结束点应该支持 24:00');
+  assert.match(formats, /Replace\('：', ':'\)/, '24:00 的全角冒号也应规范化');
   const xaml = readLauncher('Views/ReminderPage.xaml');
   assert.match(xaml, /<ui:TimeField[^>]*x:Name="TxtDiaryTime"[^>]*Mode="Clock"/, '日记时间没用 TimeField(Clock)');
   assert.match(xaml, /<ui:TimeField[^>]*x:Name="TxtCareWindows"[^>]*Mode="Ranges"/, '搭话时间段没用 TimeField(Ranges)');
@@ -387,6 +394,16 @@ test('时间输入统一走 TimeField：日记用 Clock，搭话用 Ranges，设
   assert.ok(code.includes('TxtDiaryTime.TryRead') && code.includes('TxtCareWindows.TryRead'), '保存时应该走 TimeField.TryRead');
   const settings = readLauncher('Views/SettingsPage.xaml.cs');
   assert.ok(settings.includes('Path = "env.timezone"'), '设置页缺少全局时区');
+});
+
+test('微信桥接页可选择图片取图方式并自动保存', () => {
+  const xaml = readLauncher('Views/BridgePage.xaml');
+  const code = readLauncher('Views/BridgePage.xaml.cs');
+  assert.match(xaml, /SelectionChanged="OnImageFetchChanged"/);
+  assert.match(xaml, /本地清晰取图（默认）" Tag="clear"/);
+  assert.match(xaml, /允许窗口截图（实验性）" Tag="window"/);
+  assert.match(code, /\["imageFetchMode"\] = mode/);
+  assert.match(code, /JsonRead\.Str\(wx, "imageFetchMode"\) == "window" \? "window" : "clear"/);
 });
 
 test('表情包前台发送提示与文字发送模式分别标明', () => {
@@ -464,4 +481,184 @@ test('图标接好了：csproj 的 exe 图标 + 窗口图标 + 安装包图标',
 
   const iss = read('installer/whale.iss');
   assert.match(iss, /SetupIconFile=\{#SrcDir\}\\launcher\\Assets\\app\.ico/, '安装包没有 SetupIconFile');
+});
+
+test('启动按钮自动检查/转换旧记忆，失败即时可见且 durable 收据后才删 runner', () => {
+  const sup = readLauncher('RuntimeSupervisor.cs');
+  const settings = readLauncher('Views/SettingsPage.xaml.cs');
+  const win = readLauncher('MainWindow.xaml.cs');
+  assert.match(settings, /启动时会自动检查并转换旧记忆/, '旧手动确认文案必须更新');
+  assert.match(settings, /RunAutoMemoryUpgradeAsync\(\)/);
+  assert.doesNotMatch(settings, /AppDialog\.Confirm\([^)]*离线转换记忆/s, '自动流程不应再要求确认');
+  assert.match(sup, /upgrade-maintenance\.js/);
+  assert.match(sup, /--auto-upgrade/);
+  assert.match(sup, /MaintainBackupsAsync/);
+  assert.match(sup, /LastStartFailure/);
+  assert.match(sup, /durable == null \|\| durable\.Status != "idle"/, 'done 后必须 durable idle 才放行');
+  assert.match(sup, /private void RemoveRunnerIfEligible\(MemoryUpgradeStatus status\)[\s\S]{0,260}!status\.RunnerCleanupEligible/);
+  assert.match(sup, /ReparsePoint/, 'scripts 父目录重解析点必须拒绝删除');
+  assert.match(sup, /HasInstallerMarker/);
+  assert.match(sup, /unins000\.exe/);
+  assert.doesNotMatch(sup, /Delete\([^)]*import-4\.0/, '在线导入脚本必须保留');
+  assert.doesNotMatch(sup, /status\.Version == status\.TargetVersion[\s\S]{0,160}在线导入/, 'pending 不得退回在线导入');
+  const start = sup.slice(sup.indexOf('public async Task StartAllAsync'), sup.indexOf('public void RestartBridge'));
+  assert.match(start, /AutoForStartCoreAsync\(\);[\s\S]*?StartNodeCore\(\)/, '自动转换必须在启动内核之前');
+  assert.match(start, /if \(!upgrade\.Ok\)[\s\S]*?return;/, '失败时不得继续启动内核/桥接');
+  assert.match(win, /LastStartFailure/);
+  assert.match(win, /AppDialog\.Show\(this, startFailure/, '启动失败必须即时弹窗');
+  assert.doesNotMatch(win, /_sup\.StartNode\(/, '真实启动按钮统一走 StartAllAsync');
+});
+
+test('离线记忆转换与更新入口互斥，强制退出前复查 data 锁', () => {
+  const win = readLauncher('MainWindow.xaml.cs');
+  const sup = readLauncher('RuntimeSupervisor.cs');
+  assert.match(sup, /internal DataLockInfo InspectDataLock\(\)/, '启动器缺少只读锁检查');
+  assert.match(sup, /\.data\.lock/, '锁文件名必须与 Node 迁移模块一致');
+  assert.match(sup, /记忆正在转换，暂不能启动内核/, 'StartNode 被迁移锁挡住时要有提示');
+  assert.match(sup, /DataLockState\.GuardStale/, '死恢复守卫必须单独诊断');
+  assert.match(sup, /程序不会自动删除/, 'UI 只能给人工指引，不能自动删锁文件');
+  assert.match(win, /MigrationProcessActive/, '关窗只拦活迁移/恢复，不拦孤儿守卫');
+  assert.match(sup, /UpdateInProgress/);
+  assert.match(win, /if \(_sup\.MemoryMigrationRunning \|\| _sup\.MigrationLockActive\(out _\)\)/);
+  assert.match(win, /_sup\.UpdateInProgress = true;/);
+  assert.match(win, /_sup\.UpdateInProgress = false;/);
+  assert.ok((win.match(/更新暂缓退出/g) || []).length >= 2, '两处 Shutdown 前都要复查');
+  assert.ok((win.match(/Application\.Current\.Shutdown\(\);/g) || []).length >= 2);
+});
+
+// ── 启动器主题包（纯 JSON，v1）────────────────────────────────
+// 边界检查保持粗粒度：只锁“能力范围”和对外契约，不锁具体实现写法；
+// 真正的解析/拒绝行为由 tests/launcher/ThemeChecks 编译并执行 ThemePackage 来验证。
+const themeSource = readLauncher('LauncherTheme.cs');
+const appearanceSource = readLauncher('Appearance.cs');
+const settingsSource = readLauncher('Views/SettingsPage.xaml.cs');
+const dialogSource = readLauncher('AppDialog.cs');
+const marketSource = readLauncher('Views/PluginMarketPage.xaml.cs');
+
+test('主题包是独立的纯 JSON 数据源：不扩插件协议、不加载执行体、不碰 WPF', () => {
+  assert.ok(fs.existsSync(path.join(launcher, 'LauncherTheme.cs')), '缺少主题包解析器 launcher/LauncherTheme.cs');
+  assert.ok(themeSource.includes('JsonDocument.Parse'), '主题包必须走 System.Text.Json 解析');
+  for (const forbidden of ['XamlReader', 'Assembly.Load', 'Process.Start', 'HttpClient', 'WebClient',
+    'plugin.json', 'whale-plugin', 'System.Windows', 'Application.Current']) {
+    assert.equal(themeSource.includes(forbidden), false, '主题解析不该出现：' + forbidden);
+  }
+  assert.ok(themeSource.includes('SchemaVersion = 1'), '主题包需要自己的 schema 版本');
+});
+
+test('主题只认有界语义 token，安全信号色与顶栏不在其中', () => {
+  assert.match(themeSource, /internal static readonly string\[\] ColorTokens =[\s\S]*?"accent"[\s\S]*?"field"[\s\S]*?\};/);
+  for (const reserved of ['"ok"', '"warn"', '"bad"', 'PrimaryBg', 'TopBtnHover', 'BgTop']) {
+    assert.equal(themeSource.includes(reserved), false, '主题色白名单不该包含：' + reserved);
+  }
+  assert.match(themeSource, /internal static readonly string\[\] FontFamilies =[\s\S]*?Microsoft YaHei UI[\s\S]*?SimSun/);
+
+  const overlay = appearanceSource.slice(appearanceSource.indexOf('WithThemeColors'), appearanceSource.indexOf('private static Color KeepAlpha'));
+  assert.ok(overlay.length > 200, '找不到主题色叠加层');
+  for (const protectedKey of ['next["Ok"]', 'next["Warn"]', 'next["Bad"]', 'next["BgTop"]', 'next["PrimaryBg"]', 'next["BackdropTint"]']) {
+    assert.equal(overlay.includes(protectedKey), false, '主题不该覆盖受保护画刷：' + protectedKey);
+  }
+});
+
+test('主题包字段有硬上限，未知字段整包拒绝', () => {
+  assert.match(themeSource, /MaxBytes = 64 \* 1024/);
+  assert.match(themeSource, /MinScale = 0\.85/);
+  assert.match(themeSource, /MaxScale = 1\.15/);
+  assert.match(themeSource, /MinCorner = 0/);
+  assert.match(themeSource, /MaxCorner = 24/);
+  assert.match(themeSource, /TextContrast = 4\.5/);
+  assert.match(themeSource, /AccentContrast = 3\.0/);
+  assert.match(themeSource, /RejectUnknown\(root, TopKeys/);
+  assert.match(themeSource, /RejectUnknown\(colors, ColorTokens/);
+  // id 不参与路径：写盘只用一个固定文件名
+  assert.match(themeSource, /FileName = "launcher-theme\.json"/);
+  assert.match(appearanceSource, /Path\.Combine\(AppContext\.BaseDirectory, "data", LauncherThemes\.FileName\)/);
+});
+
+test('外观页只预览当前主题并跳转插件市场，安装与启停统一由插件卡片管理', () => {
+  // 外观页保留预览和入口跳转，不再提供独立的导入 / 应用 / 停用。
+  for (const text of ['去插件市场管理主题', '主题由「插件市场 → 已安装」统一安装、启用、停用和卸载', '这里只预览当前主题']) {
+    assert.ok(settingsSource.includes(text), '外观页缺少新入口文案：' + text);
+  }
+  assert.ok(settingsSource.includes('RenderThemePreview('), '外观页要保留当前主题预览');
+  assert.ok(settingsSource.includes('LauncherThemes.ColorTokens'), '预览要按语义 token 展示色块');
+  for (const retired of ['导入主题包…', '停用并恢复内置', 'LauncherThemes.TryLoadFile(',
+    'Appearance.SetThemePackage(', 'Appearance.ClearThemePackage(']) {
+    assert.equal(settingsSource.includes(retired), false, '外观页不该再有独立主题管理：' + retired);
+  }
+
+  // 插件市场卡片负责安装（含旧版独立主题迁移）、启用/停用和卸载。
+  for (const anchor of ['ThemeActive(info)', 'Appearance.SetThemePackage(', 'Appearance.ClearThemePackage(',
+    'Appearance.SetThemeOwner(', 'MigrateLegacyTheme(', 'InstallThemePackage(', '纯数据主题']) {
+    assert.ok(marketSource.includes(anchor), '插件市场缺少主题管理锚点：' + anchor);
+  }
+  for (const action of ['"启用"', '"停用"', '"卸载"']) {
+    assert.ok(marketSource.includes(action), '主题卡片缺少操作入口：' + action);
+  }
+  assert.match(marketSource, /info\.IsTheme[\s\S]{0,1200}Appearance\.ClearThemePackage/,
+    '主题卡片的停用要恢复内置外观');
+  assert.ok(marketSource.includes('外观设置页只提供预览，管理统一走插件卡片'), '启用结果要说明管理入口');
+});
+
+test('授权、更新、安全确认的弹窗用局部内置资源与主题隔离', () => {
+  // 受保护弹窗把内置画刷与尺寸挂到卡片上：子树里的颜色、字体、圆角、内边距、hover 都局部命中
+  assert.ok(dialogSource.includes('Appearance.DialogSafeResources()'), '受保护弹窗缺少内置资源字典');
+  assert.ok(dialogSource.includes('Appearance.DefaultFontFamily'), '受保护弹窗要重置字体');
+  assert.ok(dialogSource.includes('Appearance.DefaultFontSize'), '受保护弹窗要重置基准字号');
+  // 自带内容的弹层（恢复记忆、发言范围等）不跟主题
+  assert.match(dialogSource, /allowTheme: false/);
+  // 授权 / 安全确认能显式标记为 critical
+  assert.match(dialogSource, /bool critical = false/);
+  assert.ok(settingsSource.includes('critical: true'), '删除 Key / 重置这类确认要标记 critical');
+  assert.ok(readLauncher('Views/PluginMarketPage.xaml.cs').includes('critical: true'), '3 级授权确认要标记 critical');
+  assert.ok(readLauncher('Views/DiagPage.xaml.cs').includes('critical: true'), '恢复出厂确认要标记 critical');
+  assert.ok(readLauncher('MainWindow.xaml.cs').includes('critical: true'), '更新确认要标记 critical');
+});
+
+test('尺寸 token 写进 App.xaml 且能被 Appearance 运行时重写', () => {
+  const chromeBlock = appearanceSource.slice(
+    appearanceSource.indexOf('internal static readonly string[] ChromeKeys'),
+    appearanceSource.indexOf('// 拖滑块会高频触发 Changed'));
+  const keys = [...chromeBlock.matchAll(/"([A-Za-z]+)"/g)].map((m) => m[1]);
+  assert.ok(keys.length >= 15, 'ChromeKeys 数量不对：' + keys.length);
+  for (const key of keys) {
+    assert.ok(appXaml.includes(`x:Key="${key}"`), 'App.xaml 缺少尺寸 token：' + key);
+    assert.ok(appearanceSource.includes(`"${key}"`), 'Appearance 缺少该尺寸 token 的默认值或重写');
+  }
+  const used = new Set();
+  for (const rel of ['App.xaml', 'MainWindow.xaml']) {
+    const text = readLauncher(rel);
+    for (const match of text.matchAll(/\{DynamicResource\s+((?:FontSize|Radius|Pad)[A-Za-z]+)\}/g)) used.add(match[1]);
+  }
+  for (const key of used) assert.ok(keys.includes(key), 'DynamicResource 用了未登记的尺寸 token：' + key);
+  assert.ok(used.size >= 15, '尺寸 token 没接到样式上：' + used.size);
+});
+
+test('没有主题包时保持内置外观（默认值与窗口一致）', () => {
+  assert.match(appearanceSource, /DefaultFontFamily = "Microsoft YaHei UI, Segoe UI"/);
+  assert.match(appearanceSource, /DefaultFontSize = 12\.5/);
+  assert.ok(readLauncher('MainWindow.xaml').includes('FontFamily="Microsoft YaHei UI, Segoe UI"'), '窗口默认字体应与 Appearance 默认值一致');
+  assert.ok(readLauncher('MainWindow.xaml').includes('FontSize="12.5"'), '窗口默认字号应与 BaseFontSize 一致');
+  // 主题只在实际生效（HasTheme）时才影响字号 / 间距；不可用时整包回到内置值
+  assert.match(appearanceSource, /HasTheme => _theme != null && _themeActive/);
+  assert.match(appearanceSource, /FontScale =>[^;]*HasTheme/);
+  assert.match(appearanceSource, /SpacingScale =>[^;]*HasTheme/);
+  // 顶栏继续用主题本色，主题包不参与
+  assert.ok(readLauncher('MainWindow.xaml.cs').includes('Appearance.TopBarColor(k)'));
+});
+
+test('主题不影响左导航和页面结构', () => {
+  for (const forbidden of ['Nav.Items', 'NavEntry', 'CreatePage', 'NavKeys', 'Sidebar', 'ShowDialog']) {
+    assert.equal(themeSource.includes(forbidden), false, '主题解析不该碰导航/页面：' + forbidden);
+  }
+  assert.ok(fs.existsSync(path.join(root, 'tests', 'launcher', 'ThemeChecks', 'ThemeChecks.csproj')), '缺少主题解析器测试工程');
+});
+
+test('3 级插件卡片与详情都说明聊天数据范围与受限边界', () => {
+  const page = readLauncher('Views/PluginMarketPage.xaml.cs');
+  assert.match(page, /3 级聊天访问：/);
+  assert.match(page, /读当前会话消息/);
+  assert.match(page, /系统提示词或最近 12 条历史/);
+  assert.match(page, /受限 Wasm，不能联网、读写文件或执行命令/);
+  const detail = read('launcher/PluginDetailPanel.cs');
+  assert.ok(detail.length > 0);
 });

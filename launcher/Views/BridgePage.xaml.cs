@@ -35,7 +35,7 @@ namespace WhaleLauncher.Views
         public string Tip { get; set; } = "";
     }
 
-    public partial class BridgePage : UserControl, IRefreshable, IPendingSettings
+    public partial class BridgePage : UserControl, IRefreshable, IPageSectionHost, IPendingSettings
     {
         private readonly RuntimeSupervisor _sup;
         private readonly ConfigSaver _saver;
@@ -62,6 +62,30 @@ namespace WhaleLauncher.Views
         private bool _loading;
         private bool _configLoaded;
         private DateTime _lastRefresh = DateTime.MinValue;
+
+        // ── 区块元数据（P2）：稳定 ID，标题只给预览/诊断。
+        //    本页是 Grid 行排版（页头 / 微信设置 / 控制台 / 状态条），
+        //    动子元素顺序不会改变 Grid.Row，所以只开放显隐、不开放排序。
+        //    可隐藏的只有桥接控制台这一块「日志」；账号、开关、编码、权限与
+        //    故障状态条都在不可隐藏之内（藏掉会让用户看不到自己正在用的号，
+        //    或看不到为什么发不出去）。 ──
+        private static readonly PageSectionDescriptor[] BridgeSections =
+        {
+            new PageSectionDescriptor("header", "页头与桥接动作", canHide: false, canMove: false),
+            new PageSectionDescriptor("settings", "微信设置", canHide: false, canMove: false),
+            new PageSectionDescriptor("console", "桥接控制台", canHide: true, canMove: false),
+            new PageSectionDescriptor("status", "控制台状态与日志入口", canHide: false, canMove: false),
+        };
+
+        string IPageSectionHost.PageId => "bridge";
+        IReadOnlyList<PageSectionDescriptor> IPageSectionHost.SectionDescriptors => BridgeSections;
+        IReadOnlyList<PageSectionBinding> IPageSectionHost.SectionBindings => new[]
+        {
+            new PageSectionBinding("header", SectionHeader),
+            new PageSectionBinding("settings", SectionSettings),
+            new PageSectionBinding("console", SectionConsole),
+            new PageSectionBinding("status", SectionStatus),
+        };
 
         public BridgePage(RuntimeSupervisor sup)
         {
@@ -439,6 +463,8 @@ namespace WhaleLauncher.Views
 
                 var momentsForeground = JsonRead.Bool(JsonRead.Prop(cfg, "moments"), "publishFeatureEnabled");
                 ChkGuard.IsChecked = JsonRead.Bool(wx, "accountGuard");
+                CmbImageFetch.SelectedValue = JsonRead.Str(wx, "imageFetchMode") == "window" ? "window" : "clear";
+                CmbImageFetch.IsEnabled = true;
 
                 var enabled = true;
                 var fallback = true;
@@ -495,12 +521,13 @@ namespace WhaleLauncher.Views
             return true;
         }
 
-        private async Task PatchAsync(IDictionary<string, object> patch)
+        private async Task<bool> PatchAsync(IDictionary<string, object> patch)
         {
             var res = await _saver.SaveAsync(() => patch);
             SwitchHint.Text = res.Ok
                 ? "已保存，桥接会在几秒内用上新配置。"
                 : "保存失败：" + Api.Message(res);
+            return res.Ok;
         }
 
         private async void OnToggleGuard(object sender, RoutedEventArgs e)
@@ -580,6 +607,24 @@ namespace WhaleLauncher.Views
                     }
                 }
             });
+        }
+
+        private async void OnImageFetchChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_loading || !CmbImageFetch.IsEnabled || CmbImageFetch.SelectedValue is not string mode) return;
+            CmbImageFetch.IsEnabled = false;
+            try
+            {
+                var saved = await PatchAsync(new Dictionary<string, object>
+                {
+                    ["wechat"] = new Dictionary<string, object> { ["imageFetchMode"] = mode }
+                });
+                if (!saved && e.RemovedItems.Count > 0) CmbImageFetch.SelectedItem = e.RemovedItems[0];
+            }
+            finally
+            {
+                CmbImageFetch.IsEnabled = true;
+            }
         }
 
         // ── 账号与发送（原「设置 → 微信 · 账号与发送」，归位到本页）────

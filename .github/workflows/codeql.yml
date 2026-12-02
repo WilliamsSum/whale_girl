@@ -13,7 +13,6 @@ on:
   schedule:
     # 工作日 UTC 12:00（北京时间 20:00）做一次全量扫描
     - cron: '0 12 * * 1-5'
-  workflow_dispatch:
 
 permissions:
   contents: read

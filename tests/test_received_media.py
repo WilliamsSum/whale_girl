@@ -97,40 +97,134 @@ class ReceivedMediaTests(unittest.TestCase):
     def test_image_unavailable_stops_without_vision_request(self):
         download = Mock(return_value=None)
         env, post, sleeps = self.env(download)
+        preview = Mock()
+        env['image_ui_fallback'] = preview
         self.assertEqual(nested('describe_image', env)({'username': 'peer', 'local_id': 4}), '')
         self.assertEqual(download.call_count, 5)
         self.assertEqual(sleeps, [0.5, 1, 2])
+        preview.assert_not_called()
         post.assert_not_called()
 
-    def test_image_falls_back_to_ui_capture_when_local_file_is_missing(self):
+    def test_explicit_window_capture_uses_screenshot_after_cache_miss(self):
         buf = io.BytesIO()
         Image.new('RGB', (40, 30), 'red').save(buf, format='JPEG')
         shot = buf.getvalue()
-        env, post, _sleeps = self.env(Mock(return_value=None))
-        ui = Mock(return_value=shot)
-        env['image_ui_fallback'] = ui
+        events = Mock()
+        events.download.return_value = None
+        events.capture.return_value = shot
+        env, post, sleeps = self.env(events.download)
+        env['IMAGE_FETCH_MODE'] = 'window'
+        env['image_ui_fallback'] = events.capture
         msg = {'username': 'peer', 'local_id': 4}
         self.assertEqual(nested('describe_image', env)(msg), '蓝色图片')
-        ui.assert_called_once_with(msg)
-        self.assertEqual(len(post.call_args_list), 1, '截图也要送去识图')
+        self.assertEqual([event[0] for event in events.mock_calls], ['download'] * 5 + ['capture'])
+        events.capture.assert_called_once_with(msg)
+        post.assert_called_once()
+        payload = base64.b64decode(post.call_args.kwargs['json']['image'])
+        with Image.open(io.BytesIO(payload)) as decoded:
+            red, green, blue = decoded.getpixel((20, 15))
+            self.assertEqual(decoded.size, (40, 30))
+            self.assertGreater(red, 240)
+            self.assertLess(max(green, blue), 15)
+        self.assertEqual(sleeps, [0.5, 1, 2])
 
-    def test_image_fallback_failure_is_explained_and_not_sent(self):
-        env, post, _sleeps = self.env(Mock(return_value=None))
+    def test_window_capture_mode_uses_full_cache_without_clicking(self):
+        download = Mock(return_value=str(self.image))
+        env, post, sleeps = self.env(download)
+        env['IMAGE_FETCH_MODE'] = 'window'
+        env['image_ui_fallback'] = Mock(return_value=b'')
+        msg = {'username': 'peer', 'local_id': 4, 'shard': 'shard2'}
+        self.assertEqual(nested('describe_image', env)(msg), '蓝色图片')
+        env['image_ui_fallback'].assert_not_called()
+        download.assert_called_once_with('peer', 4, tier='full', shard='shard2')
+        post.assert_called_once()
+        self.assertNotIn('_media_fail', msg)
+        self.assertEqual(sleeps, [])
+
+    def test_clear_mode_uses_full_size_cache_without_opening_wechat(self):
+        full = self.root / 'clear.png'
+        Image.new('RGB', (1200, 900), 'blue').save(full)
+        download = Mock(return_value=str(full))
+        env, post, sleeps = self.env(download)
+        env['IMAGE_FETCH_MODE'] = 'clear'
+        preview = Mock()
+        env['image_ui_fallback'] = preview
+        msg = {'username': 'peer', 'local_id': 4, 'shard': 'shard2'}
+        self.assertEqual(nested('describe_image', env)(msg), '蓝色图片')
+        download.assert_called_once_with('peer', 4, tier='full', shard='shard2')
+        preview.assert_not_called()
+        payload = base64.b64decode(post.call_args.kwargs['json']['image'])
+        with Image.open(io.BytesIO(payload)) as decoded:
+            self.assertEqual(decoded.size, (1200, 900))
+        self.assertEqual(sleeps, [])
+
+    def test_default_and_legacy_preview_never_open_wechat(self):
+        for mode in (None, 'preview', 'clear'):
+            with self.subTest(mode=mode):
+                download = Mock(side_effect=lambda *args, tier, **kwargs: str(self.image) if tier == 'best' else None)
+                env, post, _sleeps = self.env(download)
+                if mode is not None:
+                    env['IMAGE_FETCH_MODE'] = mode
+                env['image_ui_fallback'] = Mock(return_value=self.image.read_bytes())
+                self.assertEqual(nested('describe_image', env)({'username': 'peer', 'local_id': 4}), '蓝色图片')
+                env['image_ui_fallback'].assert_not_called()
+                self.assertEqual(download.call_args.kwargs['tier'], 'best')
+                post.assert_called_once()
+
+    def test_window_capture_mode_uses_small_cache_before_clicking(self):
+        download = Mock(side_effect=lambda *args, tier, **kwargs: str(self.image) if tier == 'best' else None)
+        env, post, _sleeps = self.env(download)
+        env['IMAGE_FETCH_MODE'] = 'window'
+        env['image_ui_fallback'] = Mock()
+        self.assertEqual(nested('describe_image', env)({'username': 'peer', 'local_id': 4}), '蓝色图片')
+        env['image_ui_fallback'].assert_not_called()
+        self.assertEqual(download.call_args.kwargs['tier'], 'best')
+        post.assert_called_once()
+
+    def test_unconvertible_cached_image_tries_smaller_cache_without_opening_wechat(self):
+        self.image.write_bytes(b'wxgf fixture')
+        download = Mock(side_effect=[str(self.image), None])
+        env, post, _sleeps = self.env(download)
+        convert = Mock(return_value=None)
+        env['_get_media'] = lambda: types.SimpleNamespace(download_image=download, _wxgf_to_jpg=convert)
         env['image_ui_fallback'] = Mock(return_value=b'')
         msg = {'username': 'peer', 'local_id': 4}
         self.assertEqual(nested('describe_image', env)(msg), '')
-        self.assertIn('界面兜底', msg.get('_media_fail') or '')
+        env['image_ui_fallback'].assert_not_called()
+        self.assertEqual([r.kwargs['tier'] for r in download.call_args_list], ['full', 'thumb'])
+        convert.assert_called_once_with(b'wxgf fixture')
+        self.assertIn('wxgf 转码失败', msg.get('_media_fail') or '')
         post.assert_not_called()
 
-    def test_missing_image_key_skips_pointless_retries_and_uses_ui_fallback(self):
-        # 密钥取不到时再等 3.5 秒也不会变；聊天不会等，直接转界面兜底。
+    def test_image_fallback_failure_is_explained_and_not_sent(self):
+        env, post, _sleeps = self.env(Mock(return_value=None))
+        env['IMAGE_FETCH_MODE'] = 'window'
+        env['image_ui_fallback'] = Mock(return_value=b'')
+        msg = {'username': 'peer', 'local_id': 4}
+        self.assertEqual(nested('describe_image', env)(msg), '')
+        self.assertEqual(msg.get('_media_fail'), '本地缓存未取到图，微信窗口截图也未取到图')
+        post.assert_not_called()
+
+    def test_image_already_obtained_keeps_vision_failure_separate(self):
+        env, post, _sleeps = self.env(Mock(return_value=str(self.image)))
+        post.return_value = types.SimpleNamespace(
+            json=lambda: {'ok': False, 'code': 'vision_empty_length', 'error': 'fixture error'})
+        ui = Mock(return_value=b'')
+        env['image_ui_fallback'] = ui
+        msg = {'username': 'peer', 'local_id': 4}
+        self.assertEqual(nested('describe_image', env)(msg), '')
+        self.assertEqual(msg['_media_fail'], '图片已取到，视觉模型用完输出预算')
+        post.assert_called_once()
+        ui.assert_not_called()
+
+    def test_missing_image_key_skips_cache_retries_without_opening_wechat(self):
         download = Mock(side_effect=RuntimeError('无法获取图片 AES 密钥：请保持微信登录'))
         env, post, sleeps = self.env(download)
         env['image_ui_fallback'] = Mock(return_value=b'')
         self.assertEqual(nested('describe_image', env)({'username': 'peer', 'local_id': 4}), '')
         self.assertEqual(download.call_count, 2, '只试 full/best 各一次，不再空转三轮')
         self.assertEqual(sleeps, [], '密钥问题不需要等待重试')
-        env['image_ui_fallback'].assert_called_once()
+        env['image_ui_fallback'].assert_not_called()
         post.assert_not_called()
 
     def test_unverified_account_cannot_start_image_ui_fallback(self):
@@ -147,6 +241,20 @@ class ReceivedMediaTests(unittest.TestCase):
         with patch('image_ui_fallback.read_image_via_ui', return_value=b'wrong-account') as capture:
             self.assertEqual(nested('image_ui_fallback', env)({'username': 'peer', 'local_id': 4}), b'')
         capture.assert_not_called()
+
+    def test_verified_background_window_is_declined_with_specific_reason(self):
+        win = types.SimpleNamespace(IsWindow=lambda hwnd: True, GetForegroundWindow=lambda: 999)
+        process = types.SimpleNamespace(GetWindowThreadProcessId=lambda hwnd: (1, 42))
+        env = {'ACCOUNT': {'verified': True, 'hwnd': 100, 'pid': 42},
+               'db': types.SimpleNamespace(account='fixture'),
+               'configured_account_dir': lambda: 'fixture', 'log': Mock()}
+        msg = {'username': 'peer', 'local_id': 4}
+        with patch.dict(sys.modules, {'win32gui': win, 'win32process': process}), \
+                patch('image_ui_fallback.read_image_via_ui') as capture:
+            self.assertEqual(nested('image_ui_fallback', env)(msg), b'')
+        capture.assert_not_called()
+        env['log'].assert_called_once_with('图片预览兜底跳过 reason=wechat_not_foreground')
+        self.assertIn('未在前台', msg['_media_fail'])
 
     def test_image_preview_timeout_releases_send_and_gui_locks(self):
         import subprocess

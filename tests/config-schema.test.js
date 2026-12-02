@@ -12,6 +12,7 @@ const path = require('node:path');
 const { loadConfig } = require('../src/infra/config');
 const { validate, checkValue, formatErrors } = require('../src/infra/configSchema');
 const { applyConfigPatch } = require('../src/infra/configPatch');
+const configRoute = require('../src/http/routes/config');
 
 function makeRuntime(configPatch = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-schema-'));
@@ -29,6 +30,21 @@ test('默认配置没有校验错误', () => {
   const { runtime, cleanup } = makeRuntime();
   assert.deepEqual(validate(runtime.config), []);
   cleanup();
+});
+
+test('cover.dataRoot 只接受空值或宿主绝对路径', () => {
+  const { runtime, cleanup } = makeRuntime({ cover: { dataRoot: 'relative/cover' } });
+  const errors = validate(runtime.config);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].path, 'cover.dataRoot');
+  assert.match(errors[0].message, /绝对路径/);
+  cleanup();
+});
+
+test('cover.dataRoot 远程配置保护能识别点号路径和嵌套对象', () => {
+  assert.equal(configRoute.touchesCoverRoot({ 'cover.dataRoot': 'C:\\x' }), true);
+  assert.equal(configRoute.touchesCoverRoot({ cover: { dataRoot: 'C:\\x' } }), true);
+  assert.equal(configRoute.touchesCoverRoot({ group: { requireAt: false } }), false);
 });
 
 test('越界的数字会被指出来，并带上字段路径', () => {
@@ -112,4 +128,21 @@ test('启动器桥接页改编码能真的写进 config.json（以前没有 sche
   assert.equal(JSON.parse(fs.readFileSync(configFile, 'utf8')).wechat.bgSend.charMode, 'gbk');
   assert.throws(() => applyConfigPatch(runtime, { wechat: { bgSend: { charMode: '乱码' } } }), /charMode/);
   cleanup();
+});
+
+test('桥接图片取图方式使用清晰缓存默认值，窗口截图可显式启用', (t) => {
+  const { runtime, configFile, cleanup } = makeRuntime();
+  t.after(cleanup);
+  assert.equal(runtime.config.wechat.imageFetchMode, 'clear');
+  const res = applyConfigPatch(runtime, { wechat: { imageFetchMode: 'window' } });
+  assert.deepEqual(res.changed, ['wechat.imageFetchMode']);
+  assert.equal(JSON.parse(fs.readFileSync(configFile, 'utf8')).wechat.imageFetchMode, 'window');
+  assert.throws(() => applyConfigPatch(runtime, { wechat: { imageFetchMode: 'invalid' } }), /imageFetchMode/);
+});
+
+test('已有的预览优先配置自动按本地清晰取图运行', (t) => {
+  const { runtime, cleanup } = makeRuntime({ wechat: { imageFetchMode: 'preview' } });
+  t.after(cleanup);
+  assert.equal(runtime.config.wechat.imageFetchMode, 'clear');
+  assert.deepEqual(validate(runtime.config), []);
 });

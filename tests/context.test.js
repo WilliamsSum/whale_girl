@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { Bot } = require('../src/pipeline/chat');
+const { Bot } = require('../src/pipeline/bot');
 const { Store } = require('../src/memory/store');
 const { DEFAULT_CONFIG } = require('../src/infra/config');
 const { normalizeInbound } = require('../src/adapters/gateway');
@@ -77,6 +77,17 @@ test('群聊历史按多人事件记录，保留说话人和时间，不合并�
   // 每个群友都是独立事件，不能全压成一条对话轮
   const lines = decision.turns[0].content.split('\n').filter((l) => l.includes('发言人'));
   assert.ok(lines.length >= 3, '至少三条独立事件：' + lines.length);
+  cleanup();
+});
+
+test('聊天原话不再按旧版人设行为替换敏感词', async () => {
+  const llm = capturingLlm();
+  const { bot, cleanup } = makeBot({ llm });
+  const decision = await bot.decide(group('@鲸鲸 你他妈就是个傻逼', { atMe: true }));
+  assert.equal(decision.action, 'reply');
+  const text = decision.turns.map((t) => t.content).join('\n');
+  assert.match(text, /你他妈就是个傻逼/);
+  assert.doesNotMatch(text, /\*\*\*/);
   cleanup();
 });
 
