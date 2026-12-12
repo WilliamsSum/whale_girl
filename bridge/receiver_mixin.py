@@ -1049,8 +1049,8 @@ class ReceiverMixin:
                 if isinstance(data.get('voice'), dict):
                     voice_options['turn'] = data['voice']
                 if G.voice_reply.choose(voice_config, content, is_group, G.random.random, log=G.log, **voice_options):
-                    spoken = '\n'.join((line.strip() for line in bubbles if line.strip()))
-                    if self.send_voice_reply(spoken, target, username, **voice_options):
+                    # 语音读取分气泡前的正文，保留停顿标点与气泡切分可能省略的句子。
+                    if self.send_voice_reply(str(data['reply']).strip(), target, username, **voice_options):
                         if isinstance(data.get('sticker'), dict):
                             self.cancel_reply_sticker(data['sticker'], username)
                         G.log('[delivery] stage=voice result=handled textFallback=false stickerFallback=false reason=voice_may_have_sent')

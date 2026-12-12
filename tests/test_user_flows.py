@@ -147,14 +147,19 @@ class BridgeUserFlows(unittest.TestCase):
         self.assertEqual(sent, [])
         self.assertEqual(stickers, [(item,)])
 
-    def test_voice_replaces_all_text_bubbles_with_the_same_reply(self):
-        env, _, sent, stickers, _ = self.env(Response({'ok': True, 'action': 'reply', 'reply': '模型回复', 'bubbles': ['第一句', '第二句']}))
-        captured=[]
-        env['voice_reply'].choose=lambda *a, **k: True
-        env['send_voice_reply']=lambda text, *a, **k: captured.append(text) or True
-        function('on_message_inner',env)(self.message(),None)
-        self.assertEqual(captured,['第一句\n第二句'])
-        self.assertEqual(sent,[]);self.assertEqual(stickers,[])
+    def test_voice_reads_full_reply_with_punctuation_before_text_bubble_splitting(self):
+        reply = '先打开 PowerShell，输入 python --version。然后核对 Python 3.12 的版本号。'
+        env, _, sent, stickers, _ = self.env(Response({
+            'ok': True, 'action': 'reply', 'reply': reply,
+            'bubbles': ['先打开 PowerShell', '输入 python --ver'],
+        }))
+        captured = []
+        env['voice_reply'].choose = lambda *args, **kwargs: True
+        env['send_voice_reply'] = lambda text, *args, **kwargs: captured.append(text) or True
+        function('on_message_inner', env)(self.message(), None)
+        self.assertEqual(captured, [reply])
+        self.assertEqual(sent, [])
+        self.assertEqual(stickers, [])
 
     def test_voice_failure_before_recording_keeps_original_text(self):
         env, _, sent, _, _ = self.env(Response({'ok': True, 'action': 'reply', 'reply': '原始回复', 'bubbles': ['原始回复']}))
