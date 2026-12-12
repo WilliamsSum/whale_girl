@@ -121,7 +121,7 @@ var feedJson = """
     { "id": "epoch2", "title": "新代才有", "body": "正文", "epoch": 2, "priority": 99 },
     { "id": "bad-id!", "title": "坏 id", "body": "正文" },
     { "id": "bad-url", "title": "坏链接", "body": "正文", "action": "open_url", "url": "https://evil.example/x" },
-    { "id": "good-url", "title": "好链接", "body": "正文", "action": "open_url", "url": "https://github.com/Banan1cee/whale_girl" },
+    { "id": "good-url", "title": "好链接", "body": "正文", "action": "open_url", "url": "https://github.com/whalegirl12/whale_girl" },
     { "id": "clean", "title": "A\u202EB", "body": "第一行\u0000第二行" }
   ]
 }

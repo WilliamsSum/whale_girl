@@ -111,7 +111,7 @@ const BINARY_RULES = [
     name: '源码托管链接（二进制）',
     re: /raw\.githubusercontent\.com\/[A-Za-z0-9._-]+\//gi,
     keep: (m, index, text) =>
-      !['raw.githubusercontent.com/banan1cee/whale_girl/', 'raw.githubusercontent.com/banan1cee/whale_gril/',
+      !['raw.githubusercontent.com/whalegirl12/whale_girl/', 'raw.githubusercontent.com/williamssum/whale_girl/', 'raw.githubusercontent.com/banan1cee/whale_girl/', 'raw.githubusercontent.com/banan1cee/whale_gril/',
         'raw.githubusercontent.com/muzi0336/wg-plugins/main/index.json',
         'raw.githubusercontent.com/muzi0336/wg-plugins/main/index-v2.json',
         // 插件包下载地址：官方公开市场仓库，客户端内置的拼接前缀，不是本机路径。

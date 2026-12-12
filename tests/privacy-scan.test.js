@@ -85,6 +85,7 @@ test('二进制里的调试路径与源码托管链接会被扫出来', () => {
 
   assert.deepEqual(scanBinaryBuffer(Buffer.from('plain binary, no paths')), []);
   for(const repo of ['whale_girl','whale_gril'])assert.deepEqual(scanBinaryBuffer(Buffer.from('https://raw.github'+'usercontent.com/Banan1cee/'+repo+'/main/release-manifest.json')),[]);
+  assert.deepEqual(scanBinaryBuffer(Buffer.from('https://raw.github'+'usercontent.com/whalegirl12/whale_girl/main/release-manifest.json')),[]);
 });
 
 test('官方市场目录不误报，其他仓库和相似文件名仍检查', () => {

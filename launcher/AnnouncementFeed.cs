@@ -84,7 +84,7 @@ namespace WhaleLauncher
     /// </summary>
     public static class AnnouncementFeed
     {
-        private const string Repo = "Banan1cee/whale_girl";
+        private const string Repo = "whalegirl12/whale_girl";
 
         // 顺序不重要（并行拉），但源要覆盖几种网络：GitHub 直连 / 墙内镜像 / CDN 兜底 / 自家官网 / 发布页资产。
         private static readonly string[] Sources =

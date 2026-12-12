@@ -5,7 +5,7 @@ const path = require('node:path');
 const { render } = require('./render-website-releases');
 const { describeError } = require('../src/infra/errors');
 const { validateSupport } = require('./website-support');
-const APP = 'https://github.com/WilliamsSum/whale_girl';
+const APP = 'https://github.com/whalegirl12/whale_girl';
 const MARKET = 'https://github.com/Muzi0336/WG-plugins';
 const ORIGIN = 'https://bot.zyyc.cc/';
 const INDEXES = new Set(['index-v5.json', 'index-personas.json']);
@@ -279,7 +279,7 @@ function releasePage(item, latest) {
     try {
       const url = new URL(asset.browser_download_url);
       return url.protocol === 'https:' && url.origin === 'https://github.com' && !url.username && !url.password
-        && url.pathname.startsWith(`/WilliamsSum/whale_girl/releases/download/${encodeURIComponent(item.tag_name)}/`)
+        && url.pathname.startsWith(`/whalegirl12/whale_girl/releases/download/${encodeURIComponent(item.tag_name)}/`)
         && Number.isSafeInteger(asset.size) && asset.size >= 0;
     } catch { return false; }
   });

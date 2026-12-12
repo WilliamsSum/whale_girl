@@ -210,7 +210,7 @@ test('validateFeed 本身有效：合法示例通过，越界/越权示例被拒
       config: {},
       announcements: [baseAnnouncement({
         action: 'open_url',
-        url: 'https://github.com/Banan1cee/whale_girl/releases',
+        url: 'https://github.com/whalegirl12/whale_girl/releases',
         published_at: '2026-11-24T10:00:00Z',
         min_version: 'v4.2',
         max_version: '4.3.0.1',

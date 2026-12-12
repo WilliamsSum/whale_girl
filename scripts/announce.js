@@ -18,7 +18,7 @@ const { execFileSync } = require('node:child_process');
 const ROOT = path.resolve(__dirname, '..');
 const DEFAULT_FEED = path.join(ROOT, 'website', 'content', 'announcements.json');
 const GATE_TEST = path.join(ROOT, 'tests', 'announcements.test.js');
-const REPO = 'Banan1cee/whale_girl';
+const REPO = 'whalegirl12/whale_girl';
 
 const ACTIONS = ['none', 'open_url', 'check_update'];
 const LEVELS = ['info', 'warn', 'critical'];

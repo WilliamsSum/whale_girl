@@ -18,8 +18,8 @@
     }
   ],
   "contributions": [
-    { "title": "让问题被看见", "description": "告诉我们哪里不顺手，附上可复现的步骤。每一次反馈，都能帮助下一次改进。", "button": "反馈问题", "url": "https://github.com/Banan1cee/whale_girl/issues" },
-    { "title": "把创意变成代码", "description": "参与测试、完善文档，或提交代码。你的经验，也可以成为鲸鲸的一部分。", "button": "参与贡献", "url": "https://github.com/Banan1cee/whale_girl/blob/main/CONTRIBUTING.md" },
+    { "title": "让问题被看见", "description": "告诉我们哪里不顺手，附上可复现的步骤。每一次反馈，都能帮助下一次改进。", "button": "反馈问题", "url": "https://github.com/whalegirl12/whale_girl/issues" },
+    { "title": "把创意变成代码", "description": "参与测试、完善文档，或提交代码。你的经验，也可以成为鲸鲸的一部分。", "button": "参与贡献", "url": "https://github.com/whalegirl12/whale_girl/blob/main/CONTRIBUTING.md" },
     { "title": "分享你的鲸鲸", "description": "创作一个人设或插件，让更多人遇见不同的可能。", "button": "探索插件市场", "url": "plugins/" }
   ],
   "faq": [

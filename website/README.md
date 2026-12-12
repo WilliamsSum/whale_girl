@@ -4,7 +4,7 @@
 
 ## AI 插件创作入口
 
-插件市场列表前展示官方 `whale-plugin-author`、安装与制作提示词和作者入门链接。正式源在 `Banan1cee/whale-girl-plugins/scripts/skills/whale-plugin-author`；官网不复制维护 skill，不在浏览器执行下载安装。`author-skill.js` 只增强复制，拒绝剪贴板权限时选中原文并提示手动复制；没有 JavaScript 仍可阅读。入口不计入插件数量或筛选结果。
+插件市场列表前展示官方 `whale-plugin-author`、安装与制作提示词和作者入门链接。正式源在 `WilliamsSum/whale-girl-plugins/scripts/skills/whale-plugin-author`；官网不复制维护 skill，不在浏览器执行下载安装。`author-skill.js` 只增强复制，拒绝剪贴板权限时选中原文并提示手动复制；没有 JavaScript 仍可阅读。入口不计入插件数量或筛选结果。
 
 ## 修改指南
 
