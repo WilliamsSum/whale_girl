@@ -154,7 +154,7 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           chmod +x artifacts/linux/WhaleGirl-*-x86_64.AppImage
-          APPIMAGE_EXTRACT_AND_RUN=1 artifacts/linux/WhaleGirl-*-x86_64.AppImage --self-check
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a artifacts/linux/WhaleGirl-*-x86_64.AppImage --self-check
 
       - name: 校验值
         run: |
