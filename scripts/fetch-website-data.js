@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { describeError } = require('../src/infra/errors');
-const APP = 'Banan1cee/whale_girl';
+const APP = 'WilliamsSum/whale_girl';
 const MARKET = 'Muzi0336/WG-plugins';
 const INDEXES = ['index-v5.json', 'index-personas.json'];
 

@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const RELEASE_URL = 'https://github.com/Banan1cee/whale_girl/releases/tag/';
+const RELEASE_URL = 'https://github.com/WilliamsSum/whale_girl/releases/tag/';
 const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short' });
 
 function escapeHtml(value) {

@@ -12,7 +12,7 @@ const release = (tag, extra = {}) => ({
   tag_name: tag, name: `鲸鲸 ${tag} · 更新`, draft: false, prerelease: false,
   published_at: '2026-11-13T08:00:00Z', body: '## 修复\n- 保留所有说明。\n\n<script>alert(1)</script>',
   assets: [{ name: `whale-girl-${tag}-setup.exe`, size: 1024,
-    browser_download_url: `https://github.com/Banan1cee/whale_girl/releases/download/${tag}/whale-girl-${tag}-setup.exe` }],
+    browser_download_url: `https://github.com/WilliamsSum/whale_girl/releases/download/${tag}/whale-girl-${tag}-setup.exe` }],
   ...extra,
 });
 
