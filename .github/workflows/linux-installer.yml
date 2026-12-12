@@ -154,7 +154,24 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           chmod +x artifacts/linux/WhaleGirl-*-x86_64.AppImage
-          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a artifacts/linux/WhaleGirl-*-x86_64.AppImage --self-check
+          # Rust GTK 启动器没有 Python 的 --self-check。直接启动成品，确认主窗口可见。
+          export APPIMAGE_EXTRACT_AND_RUN=1 GDK_BACKEND=x11 GSK_RENDERER=cairo
+          xvfb-run -a bash -eu <<'SMOKE'
+          artifacts/linux/WhaleGirl-*-x86_64.AppImage &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            kill -0 "$pid"
+            if xwininfo -root -tree | grep -Fq '"鲸鲸"' && xwininfo -name '鲸鲸' | grep -Fq 'Map State: IsViewable'; then
+              echo 'AppImage GTK window is visible'
+              exit 0
+            fi
+            sleep 1
+          done
+          xwininfo -root -tree
+          echo 'AppImage window did not appear' >&2
+          exit 1
+          SMOKE
 
       - name: 校验值
         run: |
