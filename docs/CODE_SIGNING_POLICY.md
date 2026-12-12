@@ -42,9 +42,9 @@
 
 | 角色 | 成员 | 职责 |
 | --- | --- | --- |
-| Authors（可以不经评审直接改代码） | [@Banan1cee](https://github.com/Banan1cee) | 改代码、提交 |
-| Reviewers（评审别人的改动） | [@Banan1cee](https://github.com/Banan1cee) | 外部 PR 必须由维护者评审后合并 |
-| Approvers（批准签名） | [@Banan1cee](https://github.com/Banan1cee) | 在 SignPath 里逐次批准发行签名 |
+| Authors（可以不经评审直接改代码） | [@whalegirl12](https://github.com/whalegirl12) | 改代码、提交 |
+| Reviewers（评审别人的改动） | [@whalegirl12](https://github.com/whalegirl12) | 外部 PR 必须由维护者评审后合并 |
+| Approvers（批准签名） | [@whalegirl12](https://github.com/whalegirl12) | 在 SignPath 里逐次批准发行签名 |
 
 协作改动请走 Pull Request；`main` 的每次发版都由 Approver 在 SignPath 后台确认后才会签名。
 贡献者名单见 [GitHub contributors](https://github.com/whalegirl12/whale_girl/graphs/contributors)。
