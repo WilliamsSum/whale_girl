@@ -21,7 +21,7 @@ class ReplyStickerCancelTests(unittest.TestCase):
                         LOCAL_HTTP=SimpleNamespace(post=self.http),
                         sticker_base='http://test.invalid', sticker_headers={'x-bot-token': 'test-only'},
                         log=Mock(), time=SimpleNamespace(sleep=Mock()),
-                        data={'sticker': self.item}, username='peer-test', target='测试会话',
+                        data={'sticker': self.item, 'reply': 'test voice'}, username='peer-test', target='测试会话',
                         first=True, mention=None, is_group=False, flow=None, voice_options={},
                         bubbles=['first', 'second'], send_text=Mock(return_value=False))
         init(self.env)

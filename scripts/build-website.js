@@ -308,7 +308,7 @@ function atLeastVersion(value, minimum) {
 }
 
 function validatePlugins(plugins, commit) {
-  if (!Array.isArray(plugins) || !/^[a-f0-9]{40}$/.test(commit)) throw new Error('插件市场快照无效');
+  if (!Array.isArray(plugins) || !/^[a-f0-9]{40}([a-f0-9]{24})?$/.test(commit)) throw new Error('插件市场快照无效');
   const ids = new Set();
   return plugins.map(item => {
     if (!/^[a-z][a-z0-9-]{0,79}$/.test(item.Id) || ids.has(item.Id)) throw new Error('插件 ID 无效或重复');
