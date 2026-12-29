@@ -110,7 +110,7 @@ class BridgeModuleContracts(unittest.TestCase):
                                          choose=voice_reply.choose)
                 env = dict(data=data, bubbles=data['bubbles'], content='你好', is_group=False,
                            target='Peer', username='peer', flow=None, mention='', self=runtime,
-                           payload={'msg_id': 'fixture-msg'},
+                           payload={'msg_id': 'fixture-msg'}, headers={},
                            G=SimpleNamespace(ROOT='', voice_reply=policy, random=SimpleNamespace(random=lambda: 0),
                                              log=Mock(), time=SimpleNamespace(sleep=lambda _: None)))
                 exec(code, env)
