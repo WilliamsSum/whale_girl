@@ -103,7 +103,9 @@ class BridgeModuleContracts(unittest.TestCase):
         for label, data in replies.items():
             with self.subTest(label=label):
                 voice, text = Mock(return_value=True), Mock(return_value=True)
-                runtime = SimpleNamespace(send_voice_reply=voice, send_text=text)
+                runtime = SimpleNamespace(send_voice_reply=voice, send_text=text,
+                                          _report_delivery=Mock(return_value=True),
+                                          _report_delivery_ack=Mock(return_value=True))
                 policy = SimpleNamespace(read_settings=lambda _: ({'Enabled': True, 'Probability': 100}, 'VOICE_ENABLED'),
                                          choose=voice_reply.choose)
                 env = dict(data=data, bubbles=data['bubbles'], content='你好', is_group=False,
