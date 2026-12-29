@@ -92,6 +92,10 @@ const FIELDS = {
   'memory.maxSessions': { type: 'int', min: 1, max: 10000 },
   'memory.maxMessages': { type: 'int', min: 2, max: 2000 },
   'memory.maxNotesPerUser': { type: 'int', min: 0, max: 200 },
+  // 跨会话共享：默认关闭；白名单只接受会话 key，类别只认安全的三类。
+  'memory.crossChatShare': { type: 'bool' },
+  'memory.shareChats': { type: 'chatKeys', maxItems: 100 },
+  'memory.shareKinds': { type: 'enumList', values: ['social', 'fact', 'event'], maxItems: 3 },
 
   // ---- 拍一拍 ----
   'pat.replyChance': { type: 'float', min: 0, max: 1 },
@@ -224,6 +228,10 @@ function describe(expected) {
       return '24 小时制时间（如 23:00）';
     case 'windows':
       return '时间段列表（如 09:00-12:00，一行一个）';
+    case 'chatKeys':
+      return '会话 key 列表（一行一个，最多 100 个，不能重复或含空白）';
+    case 'enumList':
+      return `列表，每项只能是：${(expected.values || []).join(' / ')}`;
     case 'timezone':
       return 'IANA 时区（如 Asia/Shanghai；留空 = 系统时区）';
     case 'enum':
@@ -242,6 +250,19 @@ function shownValue(value, spec) {
 
 /** 校验单个值；返回错误文字，或 null 表示通过。 */
 function checkValue(value, spec) {
+  if (spec.type === 'chatKeys') {
+    const maxItems = Number(spec.maxItems) || 100;
+    return Array.isArray(value) && value.length <= maxItems && new Set(value).size === value.length
+      && value.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 240 && !/\s/.test(id))
+      ? null : `请填写最多 ${maxItems} 个不重复、不含空白的会话 key`;
+  }
+  if (spec.type === 'enumList') {
+    const allowed = Array.isArray(spec.values) ? spec.values : [];
+    const maxItems = Number(spec.maxItems) || allowed.length;
+    return Array.isArray(value) && value.length <= maxItems && new Set(value).size === value.length
+      && value.every((item) => allowed.includes(item))
+      ? null : `请从以下类别中选择不重复的项：${allowed.join(' / ')}`;
+  }
   if (spec.type === 'groupIds') {
     return Array.isArray(value) && value.length <= 20 && new Set(value).size === value.length
       && value.every(id => typeof id === 'string' && /^[^\s]{1,110}@chatroom$/.test(id))

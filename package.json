@@ -1,6 +1,6 @@
 {
   "name": "whale-girl-bot",
-  "version": "4.9.3",
+  "version": "4.10.0",
   "updateEpoch": 1,
   "private": false,
   "description": "鲸鲸 —— 模块化重构版（CommonJS，零 npm 依赖）",

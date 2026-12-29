@@ -337,6 +337,11 @@ const DEFAULT_CONFIG = {
   memory: {
     // 对话预算（不含 system prompt）= memory 900 + summary 900 + recent 3,200 + reserve 500
     dialogueBudget: 5500,
+    // 跨会话共享默认保持隔离：开启后也只有白名单里双方都在名单、且类别允许的安全记录可读。
+    crossChatShare: false,
+    shareChats: [],
+    // 默认只共享社交称呼；隐私/禁忌/未完成话题等永远不会因为类别表被放行。
+    shareKinds: ['social'],
   },
   // 微信桥接：account = 固定用哪个微信号（微信双开时必填）。启动器「微信桥接」页点账号卡会直接写这里，
   // 一般不用手改；留空 = 按「最近活跃」自动选（双开时可能选到大号）。

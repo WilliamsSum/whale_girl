@@ -137,8 +137,13 @@
     "maxRepliesPerMinute": 15
   },
   "memory": {
-    "_说明": "对话预算（不含 system prompt），默认 5500 = 记忆 900 + 摘要 900 + 原文 3200 + 预留 500，可在启动器「高级模式 → 高级」里调。maxSessions、maxMessages、maxNotesPerUser 是旧字段，只保留格式兼容，不要继续配置",
-    "dialogueBudget": 5500
+    "_说明": "dialogueBudget 是对话预算（不含 system prompt），默认 5500 = 记忆 900 + 摘要 900 + 原文 3200 + 预留 500，可在启动器「高级模式 → 高级」里调。crossChatShare 默认关闭；开启后只有 shareChats 里双方都在名单的会话才能互读 shareKinds 允许的安全类别（social 称呼 / fact 事实偏好 / event 事件），隐私、禁忌、未完成话题和敏感文本永不跨会话。maxSessions、maxMessages、maxNotesPerUser 是旧字段，只保留格式兼容，不要继续配置",
+    "dialogueBudget": 5500,
+    "crossChatShare": false,
+    "shareChats": [],
+    "shareKinds": [
+      "social"
+    ]
   },
   "admin": {
     "_说明": "管理命令必须验证魔咒：主人在微信私聊发送 spell 后，才能在同一个私聊里执行群禁言/解禁、改人设等管理命令。spell 留空时任何管理命令都不执行；minutes 是有效期",

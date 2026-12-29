@@ -24,9 +24,15 @@ const personCard = require('./personCard');
 
 /**
  * 结尾声明：独立一段、永远在最后。
- * 自动记忆只来自当前聊天，不暗示任何跨会话共享。
+ * 未开启共享或没有共享行时只来自当前聊天；开启后只允许声明里明确标出的共享行被引用。
  */
 const MEMORY_SCOPE_NOTICE = '（这些只来自当前这个聊天；别提别的聊天里的事，被问到就说“这个我不清楚”。）';
+/** 只有本轮确实放入了共享记录时才改声明，否则保持原来的隔离提示。 */
+const MEMORY_SHARED_NOTICE = '（标了「共享」的内容来自已开启互通的白名单会话，可以据此回答；其他内容只来自当前这个聊天，别提别的聊天里的事，被问到就说“这个我不清楚”。）';
+
+function memoryScopeNotice(hasShared = false) {
+  return hasShared ? MEMORY_SHARED_NOTICE : MEMORY_SCOPE_NOTICE;
+}
 
 /** 摘要的原文上限（字符）。按整句丢，不切半句，所以只是「最多留这么多句」 */
 const SUMMARY_MAX_CHARS = 1200;
@@ -147,7 +153,7 @@ function pickDroppableEvent(events, maxImportance) {
  *
  * 事件分两层：【相关事件·索引】每条一行常驻；命中的少数事件另起【展开：标题】段。
  */
-function renderBody({ traits, prefs, threads, events, expand = [], summary }) {
+function renderBody({ traits, prefs, threads, events, shared = [], expand = [], summary }) {
   const sections = [];
   if (traits.length || prefs.length || threads.length) {
     const lines = ['【这个聊天里的 TA】'];
@@ -159,6 +165,11 @@ function renderBody({ traits, prefs, threads, events, expand = [], summary }) {
   if (events.length) {
     const lines = ['【相关事件·索引】'];
     for (const ev of events) lines.push(indexLine(ev));
+    sections.push(lines.join('\n'));
+  }
+  if (shared.length) {
+    const lines = ['【白名单会话共享】'];
+    for (const line of shared) lines.push(`- ${line}`);
     sections.push(lines.join('\n'));
   }
   for (const ev of expand) {
@@ -196,7 +207,7 @@ function hardCut(body, limit, measure) {
  * @returns {string}
  */
 function buildMemoryBlock({
-  card = null, events = [], summary = '', budget = LIMITS.memoryTokens, memoryBudget = null, caps = null,
+  card = null, events = [], shared = [], summary = '', budget = LIMITS.memoryTokens, memoryBudget = null, caps = null,
 } = {}) {
   const limit = Math.max(0, Number(budget) || LIMITS.memoryTokens);
   const show = {
@@ -237,12 +248,15 @@ function buildMemoryBlock({
     prefs: prefs.slice(0, show.prefs),
     threads: threads.slice(0, show.threads),
     events: recentEvents.slice(),
+    // 共享内容由调用方先按白名单和类别筛过；这里只负责预算内的展示，不再参与任何检索。
+    shared: (Array.isArray(shared) ? shared : []).filter(Boolean).slice(0, 6),
     expand: expandable.slice(),
     summary: capSentences(splitSentences(summary)),
   };
 
   // 结尾声明也算这块的 prompt 成本，所以测量时一起算进去；但它自己永远不参与裁剪
-  const measure = (body) => estimateBudgetTokens(body ? `${body}\n\n${MEMORY_SCOPE_NOTICE}` : MEMORY_SCOPE_NOTICE);
+  const notice = () => memoryScopeNotice(state.shared.length > 0);
+  const measure = (body) => estimateBudgetTokens(body ? `${body}\n\n${notice()}` : notice());
   let body = renderBody(state);
   if (!body) return '';
 
@@ -271,6 +285,12 @@ function buildMemoryBlock({
     const idx = pickDroppableEvent(state.events, IMPORTANCE_KEEP);
     if (idx < 0) break;
     dropEvent(idx);
+  }
+
+  // 共享段是跨会话的额外信息：预算不足时先整行丢它，不能挤掉当前聊天的事实和摘要。
+  while (measure(body) > limit && state.shared.length) {
+    state.shared.pop();
+    body = renderBody(state);
   }
 
   // 4) 摘要：从尾部按整句删，直到不超预算（删的是整句，不会切半句 / 半截 JSON）
@@ -302,7 +322,8 @@ function buildMemoryBlock({
   // 7) 最后才是按字符硬裁（按码点，不切开代理对）；结尾声明仍在最后
   if (measure(body) > limit) body = hardCut(body, limit, measure);
 
-  return body ? `${body}\n\n${MEMORY_SCOPE_NOTICE}` : MEMORY_SCOPE_NOTICE;
+  const ending = notice();
+  return body ? `${body}\n\n${ending}` : ending;
 }
 
-module.exports = { buildMemoryBlock, MEMORY_SCOPE_NOTICE, splitSentences, indexLine };
+module.exports = { buildMemoryBlock, MEMORY_SCOPE_NOTICE, MEMORY_SHARED_NOTICE, memoryScopeNotice, splitSentences, indexLine };

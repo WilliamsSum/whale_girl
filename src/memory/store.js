@@ -20,6 +20,8 @@ const recordStore = require('./recordStore');
 const { chatHash } = require('./hash');
 const format = require('./format');
 const extractor = require('./extractor');
+const social = require('./social');
+const share = require('./share');
 const { usableMessage } = require('./text');
 const formatVersion = require('./formatVersion');
 const budgetPlan = require('./budgetPlan');
@@ -90,6 +92,8 @@ class Store {
     };
     // 预算分片：唯一事实源，见 src/memory/budgetPlan.js
     this.plan = budgetPlan.planBudget(this.limits.dialogueBudget, { relations: this.limits.relationsEnabled });
+    // 共享默认关闭：只有显式配置的总开关、双方白名单和类别都满足时读取才跨会话。
+    this.sharePolicy = share.normalizeSharePolicy(limits);
     this.sessions = new Map();
     this.digest = [];
     this.stats = { messages: 0, replies: 0 };
@@ -330,6 +334,9 @@ class Store {
       if (this.logger) this.logger.warn('自述抽取失败（不影响聊天）：' + describeError(err));
     }
 
+    // 群内反复出现的称呼是社交事实，和「自述」分开统计；只记录本群，是否跨会话读由白名单决定。
+    this._onSocialMentions(chat, entry);
+
     // 连续 20 条 user 消息：轻量候选，只写偏好，不写 L2
     if (chat.meta.stats.userMessagesSinceExtract >= LIMITS.factExtractEveryUserMessages) {
       try {
@@ -404,6 +411,24 @@ class Store {
     } catch (err) {
       if (err && err.code === 'MEMORY_CHAT_MISMATCH') throw err;
       if (this.logger) this.logger.warn('关系边抽取失败（不影响聊天）：' + describeError(err));
+    }
+  }
+
+  /** 同一群友对鲸鲸的称呼或要求被喊的称呼重复到阈值时，写一条 social 记录。 */
+  _onSocialMentions(chat, entry) {
+    if (!chat || chat.chatType !== 'group' || !entry || !entry.uid || !entry.text) return;
+    try {
+      const hits = social.findRepeated(chat.messages, entry.uid);
+      if (!hits.length) return;
+      // 只在刚跨过阈值时落一条；后续消息仍会从同一批原文重新统计，避免每句都重写同一称呼。
+      for (const hit of hits) {
+        if (hit.count !== social.REPEAT_THRESHOLD) continue;
+        const fact = social.socialFact(entry, hit);
+        if (fact) this._writeFacts(chat, entry.uid, [fact], entry);
+      }
+    } catch (err) {
+      if (err && err.code === 'MEMORY_CHAT_MISMATCH') throw err;
+      if (this.logger) this.logger.warn('群内称呼抽取失败（不影响聊天）：' + describeError(err));
     }
   }
 
@@ -550,9 +575,18 @@ class Store {
       uid,
       topK: plan.caps.events,
     });
+    // 只在当前会话也位于白名单时读取其他白名单会话；关闭开关后这里直接返回空。
+    const shared = share.collectShared({
+      chatStore: this.chatStore,
+      currentKey: chat.chatId,
+      query,
+      now: at,
+      policy: this.sharePolicy,
+    });
     const block = format.buildMemoryBlock({
       card,
       events,
+      shared: shared.lines,
       summary: chat.summary.text,
       // 这个块里同时装了「人物卡 + 事件」和「摘要」，所以上限是两者之和；
       // 只给 memory 的话，摘要一长就会把卡的展示空间挤掉。
@@ -561,6 +595,8 @@ class Store {
       memoryBudget: plan.memory,
       caps: plan.caps,
     });
+    // 预算不足时 format 会整行丢共享内容；对外的 shared 只报真正进入提示词的记录。
+    const injectedShared = shared.items.filter((item) => block.includes(item.line));
     // 「这条消息提到了谁」：只做内部状态，不进任何界面；名字对不上人就整块不输出。
     const relationCtx = this._buildRelationsBlock(chat, { uid, mentionedNames, relationsEnabled });
     return {
@@ -568,6 +604,9 @@ class Store {
       card,
       events,
       block,
+      shared: injectedShared.map((item) => ({ category: item.category, text: item.body })),
+      sharedTokens: estimateBudgetTokens(injectedShared.map((item) => item.line).join('\n')),
+      memoryNotice: format.memoryScopeNotice(block.includes('[共享]')),
       relationsBlock: relationCtx.block,
       relationsTokens: relationCtx.tokens,
       relations: relationCtx.edges,
@@ -863,6 +902,7 @@ class Store {
         const features = require('../infra/features');
         this.limits.relationsEnabled = features.isOn(cfg, 'relations');
       } catch { /* 读不到就保持原值 */ }
+      if (cfg.memory) this.sharePolicy = share.normalizeSharePolicy(cfg.memory);
     }
     if (cfg && cfg.chat) {
       const wanted = Math.max(
@@ -1296,8 +1336,6 @@ class Store {
 }
 
 module.exports = { Store, readStoreFile, trimText };
-
-
 
 
 

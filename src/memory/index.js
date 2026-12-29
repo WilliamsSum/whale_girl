@@ -18,7 +18,7 @@ const record = require('./record');
 const search = require('./search');
 const leakGuard = require('./leakGuard');
 const formatVersion = require('./formatVersion');
-const { MEMORY_SCOPE_NOTICE } = require('./format');
+const { MEMORY_SCOPE_NOTICE, MEMORY_SHARED_NOTICE } = require('./format');
 const { estimateBudgetTokens } = require('./tokens');
 
 /** 默认给「相关回忆」多少 token：@5,500 预算下从 recent 里切 700 */
@@ -87,8 +87,10 @@ function recall(store, options = {}) {
   const mem = store.buildContext(options);
   const parts = partsOf(mem);
   const out = { ...mem, schema: 'memory-v2', parts };
-  // 提示词末尾那句声明先摘掉，拼上召回段后再补回末尾，避免出现两次。
-  const baseBlock = String(mem.block || '').split(MEMORY_SCOPE_NOTICE).join('').trim();
+  // 提示词末尾那句声明先摘掉，拼上召回段后再补回末尾，避免出现两次；共享段存在时声明不同，也要一并识别。
+  const firstBlock = String(mem.block || '');
+  const notice = firstBlock.includes(MEMORY_SHARED_NOTICE) ? MEMORY_SHARED_NOTICE : MEMORY_SCOPE_NOTICE;
+  const baseBlock = firstBlock.split(MEMORY_SCOPE_NOTICE).join('').split(MEMORY_SHARED_NOTICE).join('').trim();
 
   if (options.recallArchive && options.key && options.query) {
     try {
@@ -98,7 +100,7 @@ function recall(store, options = {}) {
       const section = renderRecall(fresh, { budget: options.recallBudget || RECALL_BUDGET });
       if (section.text) {
         out.block = (baseBlock ? `${baseBlock}\n\n` : '')
-          + section.text + '\n\n' + MEMORY_SCOPE_NOTICE;
+          + section.text + '\n\n' + notice;
         out.parts = { ...out.parts, recall: section.tokens };
         out.recall = fresh.map((hit) => hit.chunk);
       }
