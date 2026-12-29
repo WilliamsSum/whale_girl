@@ -221,13 +221,15 @@ class BridgeUserFlows(unittest.TestCase):
                    cancel_reply_sticker=Mock(return_value=True),
                    bot_url='http://127.0.0.1:8787/webhook/wechat?ignored=1')
         env['_report_delivery'] = function('_report_delivery', env)
+        env['_report_delivery_ack'] = function('_report_delivery_ack', env)
         inner = function('on_message_inner', env)
-        post = env['LOCAL_HTTP'].post = Mock(side_effect=[reply] * 16 + [TimeoutError('private-error')])
+        post = env['LOCAL_HTTP'].post = Mock(side_effect=([reply, Response({'ok': True})] * 15)
+                                                          + [reply, TimeoutError('private-error')])
         for n in range(16):
             inner(dict(self.message(), local_id=n, content='测试消息%d' % n), None)
         self.assertEqual(len(sent), 15)
         self.assertEqual(len(stickers), 15)
-        self.assertEqual(post.call_count, 17)
+        self.assertEqual(post.call_count, 32)
         env['cancel_reply_sticker'].assert_called_once_with({'id': 'fixture'}, 'peer')
         post.assert_called_with('http://127.0.0.1:8787/api/bridge/delivery-fail',
                                 json={'deliveryId': delivery_id, 'reason': 'rate_limited'},
@@ -306,7 +308,9 @@ class BridgeUserFlows(unittest.TestCase):
                 flush()
                 self.assertEqual(post.call_count, 1)
                 self.assertEqual(sent, [])
-                self.assertEqual(box.db.execute('SELECT COUNT(body) FROM inbox').fetchone()[0], 0)
+                # Issue #331：uncertain 保留正文供对账明确失败后重投，但不会自动重发。
+                self.assertEqual(box.db.execute('SELECT COUNT(body) FROM inbox').fetchone()[0], 2)
+                self.assertEqual(box.uncertain()[0]['note'], 'webhook_outcome_unknown')
 
 
     def test_garbled_gbk_text_is_restored_before_sending_preserved_case(self):

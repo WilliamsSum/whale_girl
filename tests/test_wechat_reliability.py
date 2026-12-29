@@ -48,7 +48,9 @@ class InboxTests(unittest.TestCase):
         other = self.reopen()
         self.assertEqual([m['local_id'] for m in other.pending()], [1])
         self.assertEqual(other.snapshot()['uncertain'], 1)
-        self.assertIsNone(other.db.execute('SELECT body FROM inbox WHERE id=?', (b,)).fetchone()[0])
+        # Issue #331：sending 中断的正文留给对账；未确认前仍不会自动重放。
+        self.assertIsNotNone(other.db.execute('SELECT body FROM inbox WHERE id=?', (b,)).fetchone()[0])
+        self.assertEqual(other.uncertain()[0]['note'], 'process_interrupted')
 
     def test_account_isolation_and_same_local_id_different_shard(self):
         self.box.accept(message())

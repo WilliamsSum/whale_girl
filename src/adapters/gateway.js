@@ -2,6 +2,8 @@
 
 const { isLocalRequest } = require('../infra/localIpc');
 const { randomBytes } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const { sendDenial } = require('../core/wechatSendPolicy');
 const { describeError } = require('../infra/errors');
@@ -22,6 +24,16 @@ const { URL } = require('node:url');
 
 // 只保留微信：抖音桥接早已不适配，代码删掉后不再留一个永远连不上的平台名。
 const PLATFORMS = ['wechat'];
+// 桥接确定失败后重投的固定标记：内核只认这个固定值，避免把普通重复消息当补答。
+const REPLAY_NOTE = 'replay_confirmed_failure';
+const DELIVERY_STATES = new Set(['pending', 'done', 'failed', 'uncertain']);
+const DELIVERY_LEDGER_MAX = 2048;
+const DELIVERY_LEDGER_TTL = 7 * 86400000;
+const DELIVERY_NOTE_MAX = 200;
+
+function cleanDeliveryNote(value) {
+  return String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, DELIVERY_NOTE_MAX);
+}
 
 function firstDefined(obj, keys) {
   for (const k of keys) {
@@ -75,6 +87,8 @@ function normalizeInbound(payload, platform, { local = false } = {}) {
     mentionedNames: Array.isArray(mentions) ? mentions : [],
     selfNames: Array.isArray(selfNames) ? selfNames.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 20) : [],
     msgId: String(firstDefined(body, ['msg_id', 'msgId', 'message_id', 'messageId', 'id']) ?? ''),
+    // 只有本地桥接能声明对账重投；外部 webhook 不能借 note 绕过查重。
+    ...(local ? { note: String(body.note ?? '').slice(0, 120) } : {}),
     chatTitle: String(firstDefined(body, ['chat_title', 'chatTitle', 'room_name', 'roomName', 'group_name', 'groupName', 'title']) ?? ''),
     noReply,
     pat,
@@ -140,7 +154,7 @@ function turnTimeoutMs(config) {
 }
 
 class Gateway {
-  constructor({ platform, options = {}, bot, logger, chat }) {
+  constructor({ platform, options = {}, bot, logger, chat, ledgerPath = '' }) {
     this.platform = platform;
     this.options = {
       enabled: true,
@@ -155,6 +169,10 @@ class Gateway {
     this.logger = logger;
     this.stats = { received: 0, replied: 0, sent: 0, failed: 0, unconfirmed: 0, lastMessageAt: 0, lastError: '' };
     this.localDeliveries = new Map();
+    this.ledgerPath = ledgerPath ? String(ledgerPath) : '';
+    // msgId 维度的送达台账：只保留状态/原因，不存聊天正文。
+    this.deliveryLedger = new Map();
+    this._loadDeliveryLedger();
     // 被单轮预算取消的次数：诊断页据此判断「是不是模型太慢」，只计数不含正文。
     this.turnTimeouts = 0;
     // 本地桥接的存活信息：桥接每 20 秒来一次心跳，状态接口据此报告「桥接在线 / 离线」
@@ -227,15 +245,105 @@ class Gateway {
   }
 
   // 回执只用于统计本地桥接已明确放弃的回复，不保存会话和正文，也不触发重投。
-  issueDeliveryId() {
+  issueDeliveryId(msgId = '') {
     const now = Date.now();
-    for (const [id, expires] of this.localDeliveries) {
-      if (expires > now && this.localDeliveries.size < 1024) break;
+    for (const [id, row] of this.localDeliveries) {
+      if (row.expires > now && this.localDeliveries.size < 1024) break;
       this.localDeliveries.delete(id);
     }
     const id = randomBytes(16).toString('hex');
-    this.localDeliveries.set(id, now + 5 * 60000);
+    const key = typeof msgId === 'string' ? msgId.slice(0, DELIVERY_NOTE_MAX) : '';
+    this.localDeliveries.set(id, { expires: now + 5 * 60000, msgId: key });
+    if (key) {
+      // 新一次回复尝试重新从 pending 开始；旧尝试的迟到回执由 deliveryId 拦下。
+      this._setDelivery(key, { status: 'pending', note: 'awaiting_bridge', deliveryId: id, updatedAt: now });
+    }
     return id;
+  }
+
+  _loadDeliveryLedger() {
+    if (!this.ledgerPath) return;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.ledgerPath, 'utf8'));
+      for (const row of Array.isArray(parsed?.items) ? parsed.items : []) {
+        if (!row || typeof row.msgId !== 'string' || !row.msgId || !DELIVERY_STATES.has(row.status)) continue;
+        if (this.deliveryLedger.size >= DELIVERY_LEDGER_MAX) break;
+        this.deliveryLedger.set(row.msgId, {
+          msgId: row.msgId,
+          status: row.status,
+          note: cleanDeliveryNote(row.note),
+          deliveryId: typeof row.deliveryId === 'string' ? row.deliveryId : '',
+          updatedAt: Number(row.updatedAt) || 0,
+        });
+      }
+      if (this.deliveryLedger.size) this._saveDeliveryLedger();
+    } catch { /* 台账损坏或缺失时按空台账启动，绝不把未知状态当送达 */ }
+  }
+
+  _pruneDeliveryLedger(now = Date.now()) {
+    for (const [msgId, row] of this.deliveryLedger) {
+      if (now - row.updatedAt > DELIVERY_LEDGER_TTL) this.deliveryLedger.delete(msgId);
+    }
+    while (this.deliveryLedger.size > DELIVERY_LEDGER_MAX) {
+      this.deliveryLedger.delete(this.deliveryLedger.keys().next().value);
+    }
+  }
+
+  _saveDeliveryLedger() {
+    if (!this.ledgerPath) return;
+    try {
+      this._pruneDeliveryLedger();
+      fs.mkdirSync(path.dirname(this.ledgerPath), { recursive: true });
+      const tmp = this.ledgerPath + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify({ version: 1, items: [...this.deliveryLedger.values()] }), 'utf8');
+      fs.renameSync(tmp, this.ledgerPath);
+    } catch (err) {
+      this.logger?.warn?.('[delivery] 送达台账落盘失败 type=' + (err?.code || err?.name || 'Error'));
+    }
+  }
+
+  _setDelivery(msgId, patch) {
+    const previous = this.deliveryLedger.get(msgId);
+    const row = { msgId, ...previous, ...patch };
+    // 删除再插入，让 Map 的顺序对应最近更新时间，淘汰时只丢最旧记录。
+    this.deliveryLedger.delete(msgId);
+    this.deliveryLedger.set(msgId, row);
+    this._saveDeliveryLedger();
+    return { ...row };
+  }
+
+  /** 只读查询：未知 msgId 只报 pending（未证实成功或失败，绝不自动重投）。 */
+  messageStatusById(msgId) {
+    const key = typeof msgId === 'string' ? msgId.slice(0, DELIVERY_NOTE_MAX) : '';
+    const row = key ? this.deliveryLedger.get(key) : null;
+    if (!row) return { msgId: key, status: 'pending', note: 'unknown', updatedAt: 0, known: false };
+    return { msgId: key, status: row.status, note: row.note, updatedAt: row.updatedAt, known: true };
+  }
+
+  /** 桥接写回送达结果；done/failed 是终态，uncertain 可由后到确证推进。 */
+  ackDelivery({ deliveryId = '', msgId = '', status = '', note = '' } = {}) {
+    const now = Date.now();
+    const id = typeof deliveryId === 'string' ? deliveryId : '';
+    const requested = typeof msgId === 'string' ? msgId.slice(0, DELIVERY_NOTE_MAX) : '';
+    const issued = id ? this.localDeliveries.get(id) : null;
+    const key = requested || issued?.msgId || '';
+    if (!key || !['done', 'failed', 'uncertain'].includes(status)) return null;
+    const current = this.deliveryLedger.get(key);
+    // 必须对应内核发出过的回复（或台账里仍有的 msgId），不能凭空造送达记录。
+    if (!issued && !current) return null;
+    if (issued && requested && issued.msgId && issued.msgId !== requested) return null;
+    if (current && id && current.deliveryId && current.deliveryId !== id) return { ...current };
+    if (current && current.status === 'done' && status !== 'done') return { ...current };
+    if (current && current.status === 'failed' && status !== 'failed') return { ...current };
+    const clean = cleanDeliveryNote(note);
+    // 同一状态重复回执不改写第一次的原因，避免补记把真实证据覆盖掉。
+    const nextNote = current && current.status === status ? (current.note || clean) : clean;
+    return this._setDelivery(key, {
+      status,
+      note: nextNote,
+      deliveryId: id || current?.deliveryId || '',
+      updatedAt: now,
+    });
   }
 
   reportDelivery(id, reason) {
@@ -247,8 +355,23 @@ class Gateway {
       text_unconfirmed: '文字可能已提交，尚未确认送达。请先核对微信，不要重复发送',
     };
     if (!Object.hasOwn(messages, reason)) return false;
-    const expires = this.localDeliveries.get(id);
-    if (!this.localDeliveries.delete(id) || expires <= Date.now()) return false;
+    const issued = this.localDeliveries.get(id);
+    this.localDeliveries.delete(id);
+    if (!issued || issued.expires <= Date.now()) return false;
+    // 旧 delivery-fail 回执也进 msgId 台账，桥接对账才能区分「确定没发」与「结果不明」。
+    if (issued.msgId) {
+      const current = this.deliveryLedger.get(issued.msgId);
+      // done/failed 是终态；同一 deliveryId 的迟到失败不能把已确认送达改回去。
+      const terminal = current && (current.status === 'done' || current.status === 'failed');
+      if (!terminal && (!current || !current.deliveryId || current.deliveryId === id)) {
+        this._setDelivery(issued.msgId, {
+          status: reason === 'text_unconfirmed' ? 'uncertain' : 'failed',
+          note: reason,
+          deliveryId: id,
+          updatedAt: Date.now(),
+        });
+      }
+    }
     if (reason === 'text_unconfirmed') this.stats.unconfirmed += 1;
     else this.stats.failed += 1;
     this.stats.lastError = reason;
@@ -335,7 +458,7 @@ class Gateway {
       return { ok: true, action: 'ignore', reason: result.reason || 'ignored' };
     }
     if (localWechat && result.reason === 'sticker_request' && result.sticker) {
-      return { ok: true, action: 'reply', deliveryId: this.issueDeliveryId(), reply: result.reply, stickerOnly: true, sticker: result.sticker };
+      return { ok: true, action: 'reply', deliveryId: this.issueDeliveryId(msg.msgId), reply: result.reply, stickerOnly: true, sticker: result.sticker };
     }
     const out = await this.send({
       chatId: msg.chatId,
@@ -383,7 +506,7 @@ class Gateway {
       ok: true,
       action: 'reply',
       reply: result.reply,
-      ...(localWechat ? { deliveryId: this.issueDeliveryId() } : {}),
+      ...(localWechat ? { deliveryId: this.issueDeliveryId(msg.msgId) } : {}),
       bubbles: result.bubbles || [result.reply],
       ...(wantsPat ? { pat: true, ...(patId ? { patId } : {}) } : {}),
       ...(sticker ? { sticker } : {}),
@@ -518,10 +641,11 @@ function createGateways({ config, bot, logger, chat }) {
   for (const platform of PLATFORMS) {
     const options = config.gateway?.[platform];
     if (!options) continue;
-    const gateway = new Gateway({ platform, options, bot, logger, chat });
+    const gateway = new Gateway({ platform, options, bot, logger, chat,
+      ledgerPath: config.paths?.dataDir ? path.join(config.paths.dataDir, 'bridge-deliveries.json') : '' });
     gateways.set(platform, gateway);
   }
   return gateways;
 }
 
-module.exports = { Gateway, createGateways, normalizeInbound, postJson, PLATFORMS };
+module.exports = { Gateway, createGateways, normalizeInbound, postJson, PLATFORMS, REPLAY_NOTE };

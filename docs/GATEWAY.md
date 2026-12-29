@@ -119,6 +119,19 @@ token 为空或与配置不一致一律返回 `403`：
 
 内核只保留最近 5 分钟内至多 1024 个编号，不保存消息内容。首次接收返回 200 并增加对应计数，重复、过期或未知编号返回 404。旧内核没有编号时只做本地诊断。生成回复、提交微信或未收到失败回执都不能作为送达证明。提交后不确定时停止剩余气泡和表情，禁止自动重发。
 
+### 按 msgId 的送达台账与桥接对账
+
+内核为每条本地回复按入站 `msgId` 保存送达状态，只保留 `msgId / 状态 / 固定原因 / deliveryId / 更新时间`，不保存正文，默认最多 2048 条、保留 7 天，并写入 `data/bridge-deliveries.json` 供重启后查询。
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/bridge/message-status?msgId=...` | 只读四态查询：`pending`（未证实送达，含未知单号）/ `done` / `failed` / `uncertain`。未知单号返回 `pending` 且 `known:false`，不得据此重投。 |
+| `POST /api/bridge/delivery-ack` | 桥接回写 `{deliveryId, msgId, status, note}`；`status` 为 `done / failed / uncertain`，`note` 只写固定原因。`done` 与 `failed` 为终态，`uncertain` 可由后到确证推进；新一次回复尝试会换 `deliveryId` 并回到 `pending`，旧单回执不能覆盖。 |
+
+以上接口与旧 `/api/bridge/delivery-fail` 一样，只接受回环、`x-whale-bridge: 1` 和正确的 `x-bot-token`。旧 `delivery-fail` 回执会按绑定的 `msgId` 同步进台账：`text_unconfirmed` 记 `uncertain`，其余原因记 `failed`。
+
+桥接的持久收件箱在 `pending()` 续列时携带 `msg_id` 与 `note`；`uncertain` 条目保留正文和原因供对账，`reconcile_uncertain` 只在内核明确返回 `failed` 时把它放回队列，重投请求带原 `msg_id` 和固定 `note: replay_confirmed_failure` 请内核补答，不重复落库、提醒或管理命令。内核返回 `done` 时归档并清空正文；`uncertain/pending` 保持隔离，达重试上限或过期后清除。
+
 ### GET 校验（平台回调验证）
 
 很多平台的回调验证会发 GET 请求：
